@@ -21,6 +21,7 @@
   <canvas id="c" width="960" height="600"></canvas>
   <div id="hint">MEDZERNÍK = krok (ťukaj rýchlo!) · A S D F G = ruksak · R = reštart · M = zvuk · alebo klikaj myšou</div>
 </div>
+<script src="hlasy.js"></script>
 <script>
 const cv = document.getElementById('c');
 const ctx = cv.getContext('2d');
@@ -99,7 +100,7 @@ let audio = null, muted = false;
 function beep(freq, dur, type = 'square', vol = 0.06, slide = 0, delay = 0) {
   if (muted) return;
   try {
-    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    if (!audio) { audio = new (window.AudioContext || window.webkitAudioContext)(); loadVoices(); }
     const t0 = audio.currentTime + delay;
     const o = audio.createOscillator(), g = audio.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t0);
@@ -121,6 +122,44 @@ const sfx = {
   hik: () => { beep(500, 0.06, 'square', 0.05, 300); beep(420, 0.06, 'square', 0.05, 200, 0.25); },
   win: () => [523, 659, 784, 1046, 784, 1046].forEach((f, i) => beep(f, 0.18, 'square', 0.07, 0, i * 0.13)),
 };
+
+// ---------- Nahraté hlasy postáv (hlasy.js) ----------
+// Každá postava hovorí naraz len jednu repliku (nová preruší starú). Keď hlas chýba, ostane pôvodný pípavý zvuk.
+const voices = {};
+let voicesLoading = false, curVoice = null;
+function loadVoices() {
+  if (voicesLoading || !audio || !window.VOICE_DATA) return;
+  voicesLoading = true;
+  for (const [id, b64] of Object.entries(window.VOICE_DATA)) {
+    try {
+      const bin = atob(b64), buf = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+      audio.decodeAudioData(buf.buffer, b => { voices[id] = b; }, () => {});
+    } catch (e) {}
+  }
+}
+function ensureAudio() {
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+    loadVoices();
+  } catch (e) {}
+}
+function voice(id, delay = 0) {
+  if (muted || !audio || !voices[id]) return false;
+  try {
+    if (curVoice) { try { curVoice.stop(); } catch (e) {} }
+    const src = audio.createBufferSource(), g = audio.createGain();
+    g.gain.value = 1.1; src.buffer = voices[id];
+    src.connect(g); g.connect(audio.destination);
+    src.start(audio.currentTime + delay); curVoice = src;
+    return true;
+  } catch (e) { return false; }
+}
+const ORDER_V = { '4 pivá': 'o_piva', '4 frťany': 'o_frtany', '4 polievky': 'o_polievky', '4 halušky': 'o_halusky',
+  'Domácu': 'o_domacu', 'Pivko': 'o_pivko', 'Borovičku': 'o_borovicku', 'Duňaka': 'o_dunaka', 'Nechcem': 'o_nechcem' };
+const L3_V = { 'Kapurková s Becharom': 'kapurkova', 'Umyť zuby': 'zuby', 'Dopiť domácu': 'dopijem', 'Ísť spať': 'spat',
+  'Kukaj tu, Nanista.': 'kukaj', 'Spím, choď preč.': 'spim' };
 
 // ================== RUKSAK ==================
 const ITEMS_DEF = [
@@ -155,6 +194,7 @@ reset();
 function startCountdown() { reset(); drunk = 0; unlockedBy = ''; state = 'count'; countdown = 3.999; sfx.count(); }
 
 addEventListener('keydown', e => {
+  ensureAudio();
   if (e.code === 'Space') e.preventDefault();
   if (e.code === 'KeyM') { muted = !muted; return; }
   if (e.code === 'KeyR') { startCountdown(); return; }
@@ -224,8 +264,8 @@ function screenInput(code, x, y) {
   if (state === 'l3end') { if (go) startCountdown(); return; }
   if (state === 'drink') {
     if (go && drunk < POLDECI) {
-      drunk++; sfx.gulp(); finishedAt = t - 1.3 + 0.15; // krátka pauza medzi poldecami
-      addFloat(['Na zdravie!', 'Fuuu, to páli!', 'Ešte jedno...', 'Chata je tvoja!'][drunk - 1], drunk === POLDECI ? '#6f6' : '#ff6');
+      drunk++; voice('pold' + drunk) || sfx.gulp(); finishedAt = t - 1.3 + 0.15; // krátka pauza medzi poldecami
+      addFloat(['Na zdravie!', 'Fuuu, to páli!', 'Ešte jedno...', 'Chata je moja!'][drunk - 1], drunk === POLDECI ? '#6f6' : '#ff6');
       if (drunk === POLDECI) { unlockedBy = 'poldece'; setTimeout(() => { if (state === 'drink') { setScreen('level2'); sfx.win(); } }, 1400); }
     }
     return;
@@ -255,6 +295,7 @@ function goFullscreen() {
 
 cv.addEventListener('pointerdown', e => {
   e.preventDefault();
+  ensureAudio();
   const r = cv.getBoundingClientRect(), s = cv.clientWidth / W;
   const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
   // pri otočení o 90° sa os x hry kreslí zhora nadol a os y sprava doľava
@@ -353,7 +394,7 @@ function update(dt) {
     if (critter) {
       critter.d += critter.dir * (critter.type === 'bear' ? 3 : 1.2) * dt;
       if (Math.random() < dt * 0.4) critter.dir *= -1;
-      if (!critter.said && critter.d - d < 70) { critter.said = true; critter.talk = 2.2; critter.type === 'bear' ? sfx.bear() : sfx.hik(); }
+      if (!critter.said && critter.d - d < 70) { critter.said = true; critter.talk = 2.2; critter.type === 'bear' ? (voice('bear_mrr') || sfx.bear()) : (voice('hunter') || sfx.hik()); }
       critter.talk -= dt;
       if (critter.d < d - 150) critter = null;
     }
@@ -364,7 +405,8 @@ function update(dt) {
       const who = lastRunner === 'rene' ? 'bechar' : lastRunner === 'bechar' ? 'rene' : (Math.random() < 0.5 ? 'rene' : 'bechar');
       lastRunner = who;
       const L = RUNNERS[who].lines;
-      overtaker = { who, d: d - 95, phase: 0, said: false, talk: 0, line: L[Math.floor(Math.random() * L.length)] };
+      const li = Math.floor(Math.random() * L.length);
+      overtaker = { who, d: d - 95, phase: 0, said: false, talk: 0, line: L[li], li };
       otCooldown = 15 + Math.random() * 10;
     }
     if (overtaker) {
@@ -373,7 +415,7 @@ function update(dt) {
       if (!overtaker.said && overtaker.d > d - 8) {
         overtaker.said = true; overtaker.talk = 2.8; passedCount++;
         addFloat('Predbehol ťa ' + RUNNERS[overtaker.who].name + '!', '#fbf');
-        sfx.pass();
+        voice(overtaker.who + (overtaker.li + 1)) || sfx.pass();
       }
       overtaker.talk -= dt;
       if (overtaker.d > d + 190) overtaker = null;
@@ -382,7 +424,7 @@ function update(dt) {
       d = TOTAL; v = 0; finishedAt = t;
       newBest = !best || timeMs < best;
       if (newBest) { best = timeMs; try { localStorage.setItem('magura_best', Math.round(best)); } catch (e) {} }
-      if (timeMs <= LIMIT) { state = 'finish'; sfx.win(); } else { state = 'fail'; sfx.bad(); }
+      if (timeMs <= LIMIT) { state = 'finish'; sfx.win(); } else { state = 'fail'; sfx.bad(); voice('chatar', 0.6); }
     }
   }
   for (const f of floaters) f.life -= dt;
@@ -941,7 +983,7 @@ function l2Input(code, x, y) {
   if (o.name !== 'Nechcem') for (let k = 0; k < R.n; k++) l2.table.push(o.icon);
   const sg = v => (v > 0 ? '+' : '−') + Math.abs(v);
   addFloat(o.icon + ' ' + o.name + (o.e ? '  ' + sg(o.e) + ' ⚡' : '') + (o.z ? '  ' + sg(o.z) + ' % 🤢' : '') + (o.m ? '  ' + sg(o.m) + ' % 🌅' : ''), o.z < 0 ? '#fb8' : '#bfb');
-  o.name === 'Nechcem' ? beep(500, 0.12, 'triangle', 0.08, -150) : sfx.gulp();
+  if (!voice(ORDER_V[o.name])) o.name === 'Nechcem' ? beep(500, 0.12, 'triangle', 0.08, -150) : sfx.gulp();
   l2.phase = 'consume'; l2.pt = 0; l2.last = o;
 }
 
@@ -949,13 +991,14 @@ function updateL2(dt) {
   if (!l2 || (state !== 'l2' && state !== 'l2end')) return;
   l2.pt += dt;
   if (state !== 'l2') return;
-  if (l2.phase === 'enter' && l2.pt > 1.3) { l2.phase = 'ask'; l2.pt = 0; }
+  if (l2.phase === 'enter' && l2.pt > 1.3) { l2.phase = 'ask'; l2.pt = 0; voice({ rene: 'l2_rene', bechar: 'l2_bechar', turistka: 'l2_turistka' }[ROUNDS[l2.round].who]); }
   else if (l2.phase === 'consume' && l2.pt > 1.9) {
     if (l2.z <= 0) { l2.phase = 'vomit'; l2.pt = 0; }
     else if (l2.round < ROUNDS.length - 1) { l2.round++; l2.phase = 'enter'; l2.pt = 0; sfx.knock(); }
     else { l2.fail = false; setScreen('l2end'); sfx.win(); }
   } else if (l2.phase === 'vomit') {
-    if (!l2.shouted && l2.pt > 1.5) { l2.shouted = true; sfx.blee(); }
+    if (!l2.bleeV && l2.pt > 1.2) { l2.bleeV = true; voice('blee') || sfx.blee(); }
+    if (!l2.shouted && l2.pt > 2.1) { l2.shouted = true; voice('kokotko'); }
     if (l2.pt > 5.5) { l2.fail = true; setScreen('l2end'); }
   }
 }
@@ -1263,7 +1306,7 @@ function l3Input(code, x, y) {
   if (o.anim === 'drink') l3.drunk = true;
   if (o.anim === 'sleep') l3.asleep = true;
   l3.phase = 'anim'; l3.pt = 0;
-  o.anim === 'cards' || o.anim === 'drink' ? sfx.gulp() : beep(600, 0.1, 'triangle', 0.08);
+  if (!voice(L3_V[o.name])) o.anim === 'cards' || o.anim === 'drink' ? sfx.gulp() : beep(600, 0.1, 'triangle', 0.08);
 }
 
 function updateL3(dt) {
@@ -1282,16 +1325,17 @@ function updateL3(dt) {
     }
   }
   else if (P === 'puke') {
-    if (!l3.bleed && l3.pt > 0.7) { l3.bleed = true; sfx.blee(); }
+    if (!l3.bleed && l3.pt > 0.7) { l3.bleed = true; voice('blee') || sfx.blee(); }
     if (l3.pt > 3.6) { l3.bleed = false; addFloat('🪟 Vygrcal sa von oknom. Noc pokračuje…', '#9ccc65'); l3Next(); }
   }
-  else if (P === 'nanista' && l3.pt > 1.8) { l3.phase = 'ask'; l3.pt = 0; }
+  else if (P === 'nanista') { if (!l3.nq && l3.pt > 1.2) { l3.nq = true; voice('nanista_q'); } if (l3.pt > 1.8) { l3.phase = 'ask'; l3.pt = 0; } }
   else if (P === 'fight') {
     l3.punchT -= dt; if (l3.punchT <= 0) { sfx.punch(); l3.punchT = 0.12 + Math.random() * 0.15; }
+    l3.wordT = (l3.wordT || 0) - dt; if (l3.wordT <= 0) { voice(['bif', 'baf', 'prask', 'au', 'nanista'][Math.floor(Math.random() * 5)]); l3.wordT = 0.55 + Math.random() * 0.2; }
     if (l3.pt > 3.2) { l3.phase = 'morning'; l3.pt = 0; }
   }
   else if (P === 'morning') {
-    if (!l3.crowed && l3.pt > 1.6) { l3.crowed = true; sfx.rooster(); }
+    if (!l3.crowed && l3.pt > 1.6) { l3.crowed = true; voice('kikiriki') || sfx.rooster(); }
     if (l3.pt > 4.5) { setScreen('l3end'); sfx.win(); }
   }
 }
@@ -1604,7 +1648,7 @@ function downChoice(i) {
   const p = TOTAL - d;
   if (i === 0 && !dn.sprayUsed) {
     dn.sprayUsed = true; dn.stun = SPRAY_STUN; dn.sprayT = t; dn.bearP = p - 3; dn.phase = 'run';
-    beep(1800, 0.6, 'sawtooth', 0.04, -1400); addFloat('🧯 Psssst! Medveď kýcha a spomalil!', '#fb8');
+    beep(1800, 0.6, 'sawtooth', 0.04, -1400); voice('hapci', 0.5); addFloat('🧯 Psssst! Medveď kýcha a spomalil!', '#fb8');
   } else if (i === 1 && !dn.domacaUsed) {
     dn.domacaUsed = true; dn.bearP = p - 3; dn.phase = 'run';
     effects.push({ name: 'Domáca – turbo', icon: '🍶', mult: 3, left: TURBO_DIST, max: TURBO_DIST });
@@ -1627,7 +1671,7 @@ function downInput(code, x, y) {
     if (code === 'Space' || code === 'tap') tapDown();
     return;
   }
-  if (dn.phase === 'ride' && go && Math.random() < 0.35) addFloat(['Jupííí!', 'Hijóó, Macko!', 'Rýchlejšie, chlpáč!'][Math.floor(Math.random() * 3)], '#ffd23f');
+  if (dn.phase === 'ride' && go && Math.random() < 0.35) { const ri = Math.floor(Math.random() * 3); addFloat(['Jupííí!', 'Hijóó, Macko!', 'Rýchlejšie, chlpáč!'][ri], '#ffd23f'); voice('ride' + (ri + 1)); }
 }
 
 function updateDown(dt) {
@@ -1655,12 +1699,13 @@ function updateDown(dt) {
     if (dn.stun > 0) dn.stun -= dt;
     else dn.bearP += BEAR_V * (dn.sprayUsed ? SPRAY_SLOW : 1) * dt;
     if (dn.bearP >= p - 2) {                      // dobehol ťa
-      dn.catches++; dn.bearP = p - 2; v = 0; sfx.bear();
-      if (dn.sprayUsed) { dn.phase = 'ride'; effects = []; addFloat('🐻 Vysadol si na medveďa! Jupííí!', '#ffd23f'); }
+      dn.catches++; dn.bearP = p - 2; v = 0; voice('grrr') || sfx.bear();
+      if (dn.sprayUsed) { dn.phase = 'ride'; effects = []; addFloat('🐻 Vysadol si na medveďa! Jupííí!', '#ffd23f'); voice('ride1', 0.8); }
       else { dn.phase = 'catch'; finishedAt = t - 0.8; }
     }
   }
   if (dn.phase === 'ride') dn.bearP = p;
+  else if (dn.bearP !== null) { const gap = p - dn.bearP; if (gap < 60 && !dn.growled && dn.stun <= 0) { dn.growled = true; voice('grrr'); } if (gap > 150) dn.growled = false; }
   if (d <= 0) {
     v = 0; dn.result = dn.phase === 'ride' ? 'ride' : 'escape';
     if (dn.result === 'escape' && (!downBest || timeMs < downBest)) { dn.newBest = true; downBest = timeMs; try { localStorage.setItem('magura_down_best', Math.round(timeMs)); } catch (e) {} }
