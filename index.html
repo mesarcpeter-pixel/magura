@@ -215,10 +215,14 @@ function screenInput(code, x, y) {
     return;
   }
   if (state === 'l2end' && l2.fail && !l2.slept) {
-    if (keyN(code, 1) || (code === 'tap' && inBtn(BTN_L, x, y))) { l2.slept = true; finishedAt = t; sfx.bad(); }
-    else if (keyN(code, 2) || (code === 'tap' && inBtn(BTN_R, x, y))) enterDown('vomit');
+    if (keyN(code, 1) || (code === 'tap' && inBtn(BTN_END, x, y))) startL3();
+    else if (keyN(code, 2) || (code === 'tap' && inBtn(BTN_DRINK, x, y))) { l2.slept = true; finishedAt = t; sfx.bad(); }
+    else if (keyN(code, 3) || (code === 'tap' && inBtn(BTN_DOWN, x, y))) enterDown('vomit');
     return;
   }
+  if (state === 'l2end' && !l2.fail) { if (go) startL3(); return; }
+  if (state === 'l3') { l3Input(code, x, y); return; }
+  if (state === 'l3end') { if (go) startCountdown(); return; }
   if (state === 'drink') {
     if (go && drunk < POLDECI) {
       drunk++; sfx.gulp(); finishedAt = t - 1.3 + 0.15; // krátka pauza medzi poldecami
@@ -322,6 +326,7 @@ function update(dt) {
   t += dt;
   updateL2(dt);
   updateDown(dt);
+  updateL3(dt);
   if (state === 'count') {
     const before = Math.ceil(countdown);
     countdown -= dt;
@@ -1193,19 +1198,321 @@ function drawL2End() {
   overlay(0.8);
   if (l2.fail) {
     txt('🤮 KONIEC VEČERA 🤮', W / 2, 150, 54, '#9ccc65', 'center', '#3a2210');
-    txt(l2.slept ? 'Zvyšok noci prespal turista na lavici pred chatou. Dobrú noc! 😴' : 'Žalúdok to nevydržal. Čo teraz – ísť spať na chatu, alebo zbehnúť dole?', W / 2, 195, 19, '#fff', 'center', null);
+    txt(l2.slept ? 'Zvyšok noci prespal turista na lavici pred chatou. Dobrú noc! 😴' : 'Žalúdok to nevydržal. Čo teraz – späť do chaty, skončiť, alebo zbehnúť dole?', W / 2, 195, 19, '#fff', 'center', null);
   } else {
     txt('🍻 PREŽIL SI PIJATIKU! 🍻', W / 2, 150, 50, '#ffd23f', 'center', '#3a2210');
-    txt('Ideš spať do podkrovia chaty. Ráno ťa čaká 3. level.', W / 2, 195, 19, '#fff', 'center', null);
+    txt('Ideš na izbu. Čaká ťa 3. level: Noc na izbe.', W / 2, 195, 19, '#fff', 'center', null);
   }
   txt('Tvoje voľby: ' + l2.picks.map(o => o.icon + ' ' + o.name).join('  ·  '), W / 2, 250, 18, '#fda', 'center', null);
   txt('⚡ Energia ' + l2.e + '     🤢 Žalúdok ' + l2.z + ' %     🌅 Ranná energia ' + l2.m + ' %', W / 2, 300, 22, '#fff');
-  if (!l2.fail) txt('S rannou energiou ' + l2.m + ' % vyrazíš do 3. levelu (pripravujeme).', W / 2, 345, 18, '#cfe', 'center', null);
+  if (!l2.fail) txt('S rannou energiou ' + l2.m + ' % ideš na izbu.', W / 2, 345, 18, '#cfe', 'center', null);
   if (l2.fail && !l2.slept) {
     if (canRestart()) drawButtons([
-      { b: BTN_L, label: '😴 Ísť spať na chatu', sub: keyHint(1), col: '#6a4a8a' },
-      { b: BTN_R, label: '🏃 Zbehnúť dole', sub: 'cesta dole · ' + keyHint(2), col: '#2a6a9a' }]);
-  } else blink(goKey + ' = znova od začiatku');
+      { b: BTN_END, label: '🛏️ Späť do chaty', sub: '3. level · ' + keyHint(1), col: '#6a4a8a' },
+      { b: BTN_DRINK, label: '🚪 Skončiť hru', sub: keyHint(2), col: '#b55' },
+      { b: BTN_DOWN, label: '🏃 Zbehnúť dole', sub: 'cesta dole · ' + keyHint(3), col: '#2a6a9a' }]);
+  } else if (!l2.fail) blink(goKey + ' = 3. level: Noc na izbe');
+  else blink(goKey + ' = znova od začiatku');
+}
+
+// ================== 3. LEVEL: NOC NA IZBE ==================
+// Tri voľby za sebou, po každej krátka animácia, potom bitka s Nanistom a ráno.
+// „−100 %“ = rovnako ako alkohol (poldeci) v 2. leveli; „flat“ = ranná energia sa nemení.
+const L3Q = [
+  { q: 'Prišiel si na izbu. Čo teraz?', opts: [
+    { name: 'Kapurková s Becharom', icon: '🃏', m: -100, anim: 'cards' },
+    { name: 'Umyť zuby', icon: '🪥', m: 0, anim: 'brush' } ] },
+  { q: 'Ideme už spať?', opts: [
+    { name: 'Dopiť domácu', icon: '🍶', m: -100, anim: 'drink' },
+    { name: 'Ísť spať', icon: '😴', m: 0, anim: 'sleep' } ] },
+  { q: 'Nanista: „Čo sa to tu deje?“', opts: [
+    { name: 'Kukaj tu, Nanista.', icon: '👉', m: 0, anim: 'reply' },
+    { name: 'Spím, choď preč.', icon: '🙄', m: 0, anim: 'reply' } ] },
+];
+const L3_CLOCK = ['22:30', '23:40', '01:15', '02:47', '07:00'];
+let l3 = null;
+sfx.rooster = () => [700, 900, 1100, 800].forEach((f, i) => beep(f, i === 3 ? 0.5 : 0.15, 'triangle', 0.08, i === 3 ? -300 : 80, i * 0.16));
+sfx.punch = () => beep(90 + Math.random() * 60, 0.12, 'square', 0.12, -40);
+sfx.brush = () => beep(2500 + Math.random() * 800, 0.05, 'sawtooth', 0.015);
+
+function startL3() {
+  l3 = { round: 0, phase: 'enter', pt: 0, m: l2 ? l2.m : 100, picks: [], asleep: false, drunk: false, punchT: 0 };
+  setScreen('l3'); sfx.knock();
+}
+const l3Card = i => ({ x: W / 2 - 330 + i * 345, y: H - 104, w: 315, h: 90 });
+
+function l3Input(code, x, y) {
+  if (!l3 || !l3.phase.startsWith('ask') || l3.pt < 0.3) return;
+  let i = code === 'KeyA' ? 0 : code === 'KeyS' ? 1 : -1;
+  if (code === 'tap') for (let k = 0; k < 2; k++) if (inBtn(l3Card(k), x, y)) i = k;
+  if (i < 0) return;
+  const o = L3Q[l3.round].opts[i];
+  l3.m = clamp(l3.m + o.m, 0, 100); l3.picks.push(o); l3.last = o;
+  if (o.m) addFloat(o.icon + ' ' + o.name + '  −100 % 🌅 ranná energia', '#fb8');
+  else addFloat(o.icon + ' ' + o.name + '  🌅 ranná energia bez zmeny', '#bfb');
+  if (o.anim === 'drink') l3.drunk = true;
+  if (o.anim === 'sleep') l3.asleep = true;
+  l3.phase = 'anim'; l3.pt = 0;
+  o.anim === 'cards' || o.anim === 'drink' ? sfx.gulp() : beep(600, 0.1, 'triangle', 0.08);
+}
+
+function updateL3(dt) {
+  if (!l3 || (state !== 'l3' && state !== 'l3end')) return;
+  l3.pt += dt;
+  if (state !== 'l3') return;
+  const P = l3.phase;
+  if (P === 'enter' && l3.pt > 1.4) { l3.phase = 'ask'; l3.pt = 0; }
+  else if (P === 'anim') {
+    const a = l3.last.anim;
+    if (a === 'brush' && Math.random() < dt * 12) sfx.brush();
+    if (a === 'cards' && Math.random() < dt * 3) beep(300, 0.04, 'square', 0.05);
+    if (l3.pt > (a === 'reply' ? 1.8 : 3)) {
+      l3.pt = 0;
+      if (l3.round === 0) { l3.round = 1; l3.phase = 'ask'; }
+      else if (l3.round === 1) { l3.round = 2; l3.phase = 'nanista'; sfx.knock(); }
+      else { l3.phase = 'fight'; }
+    }
+  }
+  else if (P === 'nanista' && l3.pt > 1.8) { l3.phase = 'ask'; l3.pt = 0; }
+  else if (P === 'fight') {
+    l3.punchT -= dt; if (l3.punchT <= 0) { sfx.punch(); l3.punchT = 0.12 + Math.random() * 0.15; }
+    if (l3.pt > 3.2) { l3.phase = 'morning'; l3.pt = 0; }
+  }
+  else if (P === 'morning') {
+    if (!l3.crowed && l3.pt > 1.6) { l3.crowed = true; sfx.rooster(); }
+    if (l3.pt > 4.5) { setScreen('l3end'); sfx.win(); }
+  }
+}
+
+// ---------- kreslenie: izba ----------
+function l3Night() { // 0 = deň, 1 = noc
+  if (!l3) return 1;
+  if (l3.phase === 'morning') return clamp(1 - l3.pt / 2.5, 0, 1);
+  if (state === 'l3end') return 0;
+  return 1;
+}
+
+function drawRoom() {
+  const floorY = 440;
+  // obklad zo smrekových palubiek
+  ctx.fillStyle = '#e3c99a'; ctx.fillRect(0, 0, W, floorY);
+  for (let x = 0; x < W; x += 26) {
+    ctx.fillStyle = (x / 26) % 2 ? 'rgba(160,110,50,0.10)' : 'rgba(255,255,255,0.08)'; ctx.fillRect(x, 0, 26, floorY);
+    ctx.fillStyle = 'rgba(120,80,30,0.35)'; ctx.fillRect(x, 0, 2, floorY);
+    ctx.fillStyle = 'rgba(140,90,40,0.25)'; ctx.beginPath(); ctx.ellipse(x + 13, 80 + (x * 37) % 300, 3, 6, 0, 0, 7); ctx.fill(); // suky
+  }
+  // strop a lišta
+  ctx.fillStyle = '#b9c7cf'; ctx.fillRect(0, 0, W, 40); ctx.fillStyle = '#8a5a2b'; ctx.fillRect(0, 40, W, 6);
+  // stropné svietidlo
+  ctx.fillStyle = '#f4f4f4'; ctx.beginPath(); ctx.ellipse(W / 2, 46, 40, 12, 0, 0, Math.PI); ctx.fill();
+  // okno so zeleným lambrekýnom
+  const wx0 = 560, wy0 = 110, ww = 150, wh = 130, n = l3Night();
+  const sky = ctx.createLinearGradient(0, wy0, 0, wy0 + wh);
+  sky.addColorStop(0, mix('#7ec3f0', '#0d1640', n)); sky.addColorStop(1, mix('#ffd9a0', '#1d2a5a', n));
+  ctx.fillStyle = sky; ctx.fillRect(wx0, wy0, ww, wh);
+  if (n > 0.3) { ctx.fillStyle = `rgba(255,255,255,${n})`; for (let i = 0; i < 12; i++) ctx.fillRect(wx0 + (i * 47) % ww, wy0 + (i * 29) % 70, 2, 2); ctx.fillStyle = `rgba(255,250,210,${n})`; ctx.beginPath(); ctx.arc(wx0 + 110, wy0 + 30, 12, 0, 7); ctx.fill(); }
+  if (n < 1) { ctx.fillStyle = `rgba(255,220,120,${1 - n})`; ctx.beginPath(); ctx.arc(wx0 + 40, wy0 + wh - (1 - n) * 60, 16, 0, 7); ctx.fill(); }
+  ctx.fillStyle = mix('#3f6b2a', '#0f1f14', n); ctx.beginPath(); ctx.moveTo(wx0, wy0 + wh); ctx.lineTo(wx0 + 40, wy0 + 95); ctx.lineTo(wx0 + 80, wy0 + 110); ctx.lineTo(wx0 + 120, wy0 + 85); ctx.lineTo(wx0 + ww, wy0 + 100); ctx.lineTo(wx0 + ww, wy0 + wh); ctx.fill();
+  ctx.strokeStyle = '#6b4226'; ctx.lineWidth = 8; ctx.strokeRect(wx0, wy0, ww, wh);
+  ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(wx0 + ww / 2, wy0); ctx.lineTo(wx0 + ww / 2, wy0 + wh); ctx.stroke();
+  ctx.fillStyle = '#7cb342'; ctx.fillRect(wx0 - 16, wy0 - 14, ww + 32, 26);
+  for (let x = wx0 - 16; x < wx0 + ww + 16; x += 14) { ctx.beginPath(); ctx.arc(x + 7, wy0 + 12, 7, 0, Math.PI); ctx.fill(); }
+  // dvere
+  ctx.fillStyle = '#6b4226'; ctx.fillRect(30, 150, 120, floorY - 150); ctx.fillStyle = '#8b5a2b'; ctx.fillRect(40, 160, 100, floorY - 160);
+  ctx.fillStyle = '#d4a017'; ctx.beginPath(); ctx.arc(128, 300, 5, 0, 7); ctx.fill();
+  txt('ČÍSLO 7', 90, 200, 12, '#3a2210', 'center', null);
+  // okrúhle zrkadlo a umývadlo
+  ctx.strokeStyle = '#a0703a'; ctx.lineWidth = 7; ctx.fillStyle = '#cfe3ea'; ctx.beginPath(); ctx.arc(240, 170, 38, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.beginPath(); ctx.ellipse(228, 158, 8, 16, 0.5, 0, 7); ctx.fill();
+  ctx.fillStyle = '#f4f4f4'; ctx.beginPath(); ctx.roundRect(200, 290, 80, 22, 6); ctx.fill(); ctx.fillStyle = '#999'; ctx.fillRect(236, 312, 8, floorY - 312); ctx.fillRect(236, 276, 6, 14);
+  // podlaha
+  ctx.fillStyle = '#5a3a22'; ctx.fillRect(0, floorY, W, H - floorY);
+  ctx.strokeStyle = '#3e2714'; ctx.lineWidth = 2; for (let y = floorY + 20; y < H; y += 26) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  // drevená truhlica
+  ctx.fillStyle = '#a0703a'; ctx.fillRect(350, 390, 84, 60); ctx.fillStyle = '#8a5a2b'; ctx.fillRect(346, 382, 92, 12);
+  // ohýbaná stolička
+  ctx.strokeStyle = '#3a2210'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(165, 470); ctx.lineTo(170, 400); ctx.lineTo(205, 400); ctx.lineTo(210, 470); ctx.moveTo(170, 400); ctx.quadraticCurveTo(160, 340, 185, 335); ctx.stroke();
+  // dve postele s károvanými dekami
+  for (const bx of [455, 705]) {
+    ctx.fillStyle = '#b07a42'; ctx.fillRect(bx, 380, 240, 18); ctx.fillRect(bx + 228, 330, 14, 120); ctx.fillRect(bx - 4, 360, 12, 90);
+    ctx.fillStyle = '#c94a5a'; ctx.fillRect(bx + 8, 362, 220, 22);
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2; for (let k = bx + 18; k < bx + 228; k += 22) { ctx.beginPath(); ctx.moveTo(k, 362); ctx.lineTo(k, 384); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(bx + 8, 373); ctx.lineTo(bx + 228, 373); ctx.stroke();
+    ctx.fillStyle = '#f6f6f0'; ctx.beginPath(); ctx.roundRect(bx + 170, 346, 54, 22, 9); ctx.fill();
+  }
+}
+
+// turista v izbe (bez ruksaku), pose: stand | walk | brush | drink | cards | sit | lie | floor
+function drawRoomHiker(x, y, pose, flip) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(flip ? -1.6 : 1.6, 1.6); ctx.lineCap = 'round';
+  const head = (hx, hy, rot) => {
+    ctx.save(); ctx.translate(hx, hy); ctx.rotate(rot || 0);
+    ctx.fillStyle = l3 && l3.m < 30 ? '#cfd9a0' : '#f0c090'; ctx.beginPath(); ctx.arc(0, 0, 9, 0, 7); ctx.fill();
+    ctx.fillStyle = '#2a6ad9'; ctx.beginPath(); ctx.arc(0, -2, 9, Math.PI, 0); ctx.fill(); ctx.fillRect(0, -4, 13, 3);
+    ctx.fillStyle = '#000'; if (pose === 'lie' || pose === 'floor') ctx.fillRect(3, 0, 5, 1.5); else ctx.fillRect(4, -1, 2, 2);
+    ctx.restore();
+  };
+  if (pose === 'lie' || pose === 'floor') {
+    ctx.strokeStyle = '#2b3e6b'; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(-40, -4); ctx.lineTo(-10, -6); ctx.stroke();
+    ctx.strokeStyle = '#d93a3a'; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(-10, -6); ctx.lineTo(18, -8); ctx.stroke();
+    head(28, -10, -Math.PI / 2);
+    if (pose === 'lie') { ctx.fillStyle = '#c94a5a'; ctx.fillRect(-46, -14, 60, 14); }
+    ctx.restore(); return;
+  }
+  const walk = pose === 'walk', sw = walk ? Math.sin(t * 9) : 0, sit = pose === 'sit' || pose === 'drink' || pose === 'cards';
+  ctx.strokeStyle = '#2b3e6b'; ctx.lineWidth = 6;
+  for (const s of [1, -1]) {
+    ctx.beginPath();
+    if (sit) { ctx.moveTo(0, -30); ctx.lineTo(14, -30 + s); ctx.lineTo(14, 0); }
+    else { ctx.moveTo(0, -32); ctx.lineTo(Math.sin(sw * s * 0.6) * 12, 0); }
+    ctx.stroke();
+  }
+  const wob = (l3 && l3.drunk) || pose === 'drink' ? Math.sin(t * 3) * 0.08 : 0;
+  ctx.rotate(wob);
+  ctx.strokeStyle = '#d93a3a'; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(0, sit ? -30 : -32); ctx.lineTo(0, -60); ctx.stroke();
+  ctx.strokeStyle = '#f0c090'; ctx.lineWidth = 5;
+  if (pose === 'brush') {
+    const b = Math.sin(t * 25) * 3;
+    ctx.beginPath(); ctx.moveTo(0, -56); ctx.lineTo(10, -48); ctx.lineTo(10 + b, -66); ctx.stroke();
+    ctx.strokeStyle = '#3ab0e6'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(8 + b, -68); ctx.lineTo(18 + b, -68); ctx.stroke();
+    ctx.fillStyle = '#fff'; for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(14 + Math.sin(t * 7 + i) * 6, -64 - ((t * 20 + i * 5) % 16), 2.5, 0, 7); ctx.fill(); }
+  } else if (pose === 'drink') {
+    ctx.beginPath(); ctx.moveTo(0, -56); ctx.lineTo(12, -64); ctx.stroke(); ctx.font = '14px serif'; ctx.textAlign = 'center'; ctx.fillText('🍶', 14, -64);
+  } else if (pose === 'cards') {
+    const slap = Math.abs(Math.sin(t * 6)) * 10;
+    ctx.beginPath(); ctx.moveTo(0, -56); ctx.lineTo(16, -40 + slap * 0.4); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.fillRect(14, -46 + slap * 0.4, 7, 10);
+  } else {
+    for (const s of [1, -1]) { ctx.beginPath(); ctx.moveTo(0, -56); ctx.lineTo(-sw * s * 10 + 3, -34); ctx.stroke(); }
+  }
+  head(2, -70, wob * 2);
+  ctx.restore();
+}
+
+// Nanista – polovičná veľkosť turistu, v pyžame a so šlafmützkou
+function drawNanista(x, y, walking, angry) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(0.8, 0.8); ctx.lineCap = 'round';
+  const sw = walking ? Math.sin(t * 12) : 0;
+  ctx.strokeStyle = '#5b7fc4'; ctx.lineWidth = 7;
+  for (const s of [1, -1]) { ctx.beginPath(); ctx.moveTo(0, -32); ctx.lineTo(sw * s * 12, 0); ctx.stroke(); }
+  ctx.fillStyle = '#5b7fc4'; ctx.beginPath(); ctx.roundRect(-10, -64, 20, 34, 6); ctx.fill();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; for (let k = -6; k <= 6; k += 6) { ctx.beginPath(); ctx.moveTo(k, -62); ctx.lineTo(k, -32); ctx.stroke(); }
+  ctx.strokeStyle = '#f0c090'; ctx.lineWidth = 5;
+  if (angry) { ctx.beginPath(); ctx.moveTo(-8, -58); ctx.lineTo(-18, -70); ctx.moveTo(8, -58); ctx.lineTo(18, -70); ctx.stroke(); }
+  else for (const s of [1, -1]) { ctx.beginPath(); ctx.moveTo(s * 8, -58); ctx.lineTo(s * 12 - sw * s * 6, -36); ctx.stroke(); }
+  ctx.fillStyle = '#f0c090'; ctx.beginPath(); ctx.arc(0, -76, 11, 0, 7); ctx.fill();
+  ctx.fillStyle = '#d33'; ctx.beginPath(); ctx.moveTo(-11, -80); ctx.quadraticCurveTo(0, -100, 18, -90); ctx.lineTo(10, -80); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(19, -90, 4, 0, 7); ctx.fill();
+  ctx.fillStyle = '#000'; ctx.fillRect(3, -78, 2, 2);
+  if (angry) { ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, -83); ctx.lineTo(7, -80); ctx.stroke(); }
+  ctx.restore();
+}
+
+function drawL3Scene() {
+  drawRoom();
+  const P = l3.phase, R = l3.round, a = l3.last ? l3.last.anim : '';
+  const n = l3Night();
+  // tma v izbe
+  const dark = (l3.asleep && (P === 'anim' || P === 'nanista') ? 0.55 : 0.28) * n;
+  // turista
+  let hx = 290, pose = 'stand', flip = false;
+  if (P === 'enter') { hx = lerp(90, 290, easeOut(l3.pt / 1.4)); pose = l3.pt < 1.4 ? 'walk' : 'stand'; }
+  else if (P === 'anim' && a === 'cards') { hx = 455; pose = 'cards'; flip = true; }
+  else if (P === 'anim' && a === 'brush') { hx = 300; pose = 'brush'; flip = true; }
+  else if (P === 'anim' && a === 'drink') { hx = 500; pose = 'drink'; }
+  else if (l3.asleep && (P === 'anim' || P === 'nanista' || (P === 'ask' && R === 2))) pose = 'lie';
+  else if (l3.drunk && R >= 1 && P !== 'fight') { hx = 500; pose = 'sit'; }
+  // Bechar pri kapurkovej
+  if (P === 'anim' && a === 'cards') {
+    drawVisitor('bechar', 300, 470, false);
+    for (let i = 0; i < 5; i++) { const k = (t * 1.5 + i * 0.2) % 1; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#333'; ctx.lineWidth = 1; ctx.save(); ctx.translate(392 + k * 30 - 15, 378 - Math.sin(k * Math.PI) * 30); ctx.rotate(k * 6); ctx.fillRect(-6, -9, 12, 18); ctx.strokeRect(-6, -9, 12, 18); ctx.restore(); }
+    ctx.font = '20px serif'; ctx.textAlign = 'center'; ctx.fillText('🍶', 424, 380);
+    bubble(300, 300, 'Kapurková! Dávaj!');
+  }
+  if (P === 'morning' || P === 'fight') { /* kreslí sa nižšie */ }
+  else if (pose === 'lie') drawRoomHiker(620, 362, 'lie');
+  else drawRoomHiker(hx, P === 'anim' && a === 'drink' || pose === 'sit' ? 400 : 470, pose, flip);
+  if (pose === 'lie' && P !== 'nanista' && !(P === 'ask' && R === 2)) { ctx.font = 'bold 20px serif'; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; for (let i = 0; i < 3; i++) { const k = (t * 0.6 + i / 3) % 1; ctx.globalAlpha = 1 - k; ctx.fillText('Z', 680 + k * 40, 330 - k * 60); } ctx.globalAlpha = 1; }
+  // Nanista
+  if (P === 'nanista') drawNanista(lerp(90, 275, easeOut(l3.pt / 1.5)), 470, l3.pt < 1.5, false);
+  if (R === 2 && (P === 'ask' || P === 'anim')) drawNanista(275, 470, false, P === 'anim');
+  if ((P === 'nanista' && l3.pt > 1.2) || (R === 2 && P === 'ask')) bubble(275, 380, 'Čo sa to tu deje?');
+  if (R === 2 && P === 'anim') bubble(pose === 'lie' ? 660 : hx, pose === 'lie' ? 320 : 330, '„' + l3.last.name + '“');
+  // bitka
+  if (P === 'fight') {
+    const cx = 300, cy = 420;
+    for (let i = 0; i < 9; i++) { ctx.fillStyle = `rgba(200,200,200,${0.75})`; ctx.beginPath(); ctx.arc(cx + Math.sin(t * 13 + i * 2) * 50, cy + Math.cos(t * 11 + i) * 26, 26 + (i % 3) * 8, 0, 7); ctx.fill(); }
+    ctx.strokeStyle = '#f0c090'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    for (let i = 0; i < 4; i++) { const a2 = t * 9 + i * 1.7; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a2) * 70, cy + Math.sin(a2) * 40); ctx.stroke(); }
+    ctx.strokeStyle = '#2b3e6b'; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(-t * 8) * 60, cy + 30 + Math.sin(t * 8) * 10); ctx.stroke();
+    ctx.font = '22px serif'; ctx.fillText('🧢', cx + Math.sin(t * 5) * 70, cy - 60); ctx.fillText('⭐', cx - 60 + Math.sin(t * 9) * 20, cy - 50);
+    const words = ['BIF!', 'BAF!', 'PRÁSK!', 'AU!', 'NANISTA!'];
+    for (let i = 0; i < 3; i++) { const w = words[Math.floor(t * 4 + i * 2) % words.length]; txt(w, cx - 120 + i * 120, cy - 90 - (i % 2) * 30, 28 + (i % 2) * 6, ['#ff0', '#f80', '#f44'][i]); }
+  }
+  // ráno – obaja zvalení na zemi
+  if (P === 'morning' || state === 'l3end') {
+    drawRoomHiker(250, 520, 'floor');
+    ctx.save(); ctx.translate(430, 530); ctx.rotate(-Math.PI / 2); drawNanista(0, 0, false, false); ctx.restore();
+    if (!l3.crowed || l3.pt < 2) { ctx.font = 'bold 18px serif'; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; for (let i = 0; i < 3; i++) { const k = (t * 0.6 + i / 3) % 1; ctx.globalAlpha = 1 - k; ctx.fillText('Z', 310 + k * 30, 470 - k * 50); } ctx.globalAlpha = 1; }
+  }
+  if (dark > 0) { ctx.fillStyle = `rgba(10,10,40,${dark})`; ctx.fillRect(0, 0, W, H); }
+  // svetlo lampy
+  if (n > 0.5 && !(l3.asleep && (P === 'anim'))) { const g = ctx.createRadialGradient(W / 2, 60, 5, W / 2, 60, 300); g.addColorStop(0, 'rgba(255,230,160,0.35)'); g.addColorStop(1, 'rgba(255,230,160,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
+  if (P === 'morning' && state === 'l3') {
+    const k = clamp((l3.pt - 1.2) / 0.8, 0, 1);
+    ctx.globalAlpha = k; txt('☀️ RÁNO ☀️', W / 2, 200, 70, '#ffd23f', 'center', '#3a2210');
+    if (l3.pt > 1.6) bubble(700, 120, 'Kikirikíí!');
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawL3Hud() {
+  hudBox(12, 12, W - 24, 52);
+  txt('🛏️ 3. LEVEL – Noc na izbe', 26, 44, 20, '#ffd23f', 'left');
+  const ci = l3.phase === 'morning' ? 4 : l3.phase === 'fight' ? 3 : Math.min(3, l3.round + (l3.phase === 'anim' ? 1 : 0));
+  txt('🕙 ' + L3_CLOCK[ci], W / 2 + 40, 44, 20, '#cfe');
+  txt('🌅 Ranná energia', W - 330, 34, 13, '#fff', 'left', null);
+  txt(l3.m + ' %', W - 30, 34, 14, '#fff', 'right', null);
+  ctx.fillStyle = '#222'; ctx.fillRect(W - 330, 42, 300, 12);
+  ctx.fillStyle = '#5ab0e6'; ctx.fillRect(W - 330, 42, 300 * l3.m / 100, 12);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(W - 330, 42, 300, 12);
+}
+
+function drawL3Cards() {
+  const Q = L3Q[l3.round];
+  txt(Q.q, W / 2, H - 120, 22, '#fff');
+  Q.opts.forEach((o, i) => {
+    const b = l3Card(i), pop = easeOut(l3.pt * 3 - i * 0.15);
+    ctx.save(); ctx.globalAlpha = pop; ctx.translate(0, (1 - pop) * 30);
+    ctx.fillStyle = 'rgba(243,230,200,0.97)'; ctx.strokeStyle = '#3a2210'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 12); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#3a2210'; ctx.beginPath(); ctx.roundRect(b.x + 8, b.y + 8, 26, 26, 5); ctx.fill();
+    txt(['A', 'S'][i], b.x + 21, b.y + 27, 17, '#fff', 'center', null);
+    ctx.font = '32px serif'; ctx.textAlign = 'center'; ctx.fillText(o.icon, b.x + 64, b.y + 52);
+    txt(o.name, b.x + 92, b.y + 42, 19, '#3a2210', 'left', null);
+    if (l3.round < 2) txt(o.m ? '−100 % 🌅 ranná energia' : '🌅 ranná energia bez zmeny', b.x + 92, b.y + 68, 14, o.m ? '#a33' : '#2a6a2a', 'left', null);
+    else txt('odpoveď Nanistovi', b.x + 92, b.y + 68, 14, '#6a4a2a', 'left', null);
+    ctx.restore();
+  });
+}
+
+function drawL3() {
+  drawL3Scene();
+  drawL3Hud();
+  if (l3.phase === 'ask') drawL3Cards();
+  floaters.forEach((f, i) => { ctx.globalAlpha = Math.min(1, f.life); txt(f.text, W / 2, 110 + i * 30 - (1.6 - f.life) * 20, 22, f.color); ctx.globalAlpha = 1; });
+  if (TOUCH) drawTouchControls();
+}
+
+function drawL3End() {
+  drawL3Scene(); drawL3Hud();
+  overlay(0.6);
+  txt('☀️ RÁNO NA MAGURE ☀️', W / 2, 140, 52, '#ffd23f', 'center', '#3a2210');
+  txt('Zobudil si sa na zemi vedľa Nanistu. Koniec 3. levelu.', W / 2, 185, 20, '#fff', 'center', null);
+  txt('Tvoja noc: ' + l3.picks.map(o => o.icon + ' ' + o.name).join('  ·  '), W / 2, 240, 17, '#fda', 'center', null);
+  txt('🌅 Ranná energia: ' + l3.m + ' %', W / 2, 300, 34, '#fff');
+  txt(l3.m >= 80 ? 'Svieži ako rybička! 🐟' : l3.m >= 40 ? 'Dá sa to prežiť. ☕' : l3.m > 0 ? 'Hlava ako škopok. 🤕' : 'Hlava ako škopok a v ústach ako v papuči. 🤕', W / 2, 345, 22, '#cfe');
+  blink(goKey + ' = nová hra od začiatku');
 }
 
 // ================== CESTA DOLE: ZOSTUP Z CHATY S MEDVEĎOM ==================
@@ -1483,6 +1790,8 @@ function draw() {
     return;
   }
   if (state === 'l2end') { drawL2End(); return; }
+  if (state === 'l3') { drawL3(); return; }
+  if (state === 'l3end') { drawL3End(); return; }
   if (isDown()) { drawDownScene(); return; }
   drawSky();
   for (const o of back) drawObj(o);
