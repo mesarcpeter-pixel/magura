@@ -2,17 +2,28 @@
 <html lang="sk">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Magura</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #14210f; display: flex; align-items: center; justify-content: center; font-family: "Trebuchet MS", Verdana, sans-serif; }
-  canvas { display: block; border: 4px solid #4a3a20; border-radius: 8px; box-shadow: 0 0 40px #000; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #14210f; display: flex; align-items: center; justify-content: center; font-family: "Trebuchet MS", Verdana, sans-serif;
+               -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  canvas { display: block; border: 4px solid #4a3a20; border-radius: 8px; box-shadow: 0 0 40px #000; touch-action: none; }
   #hint { color: #9aa889; text-align: center; margin-top: 8px; font-size: 13px; }
+  #rotate { display: none; position: fixed; inset: 0; background: #14210f; color: #ffd23f; z-index: 10;
+            flex-direction: column; align-items: center; justify-content: center; text-align: center; font-size: 22px; font-weight: bold; padding: 24px; }
+  #rotate span { font-size: 64px; display: block; margin-bottom: 16px; animation: tilt 1.6s ease-in-out infinite; }
+  @keyframes tilt { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+  @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
+  @media (pointer: coarse) { #hint { display: none; } canvas { border-width: 0; border-radius: 0; } }
 </style>
 </head>
 <body>
+<div id="rotate"><span>📱</span>Otoč telefón na šírku<br><small style="color:#cfe;font-size:15px">Magura sa hrá na ležato</small></div>
 <div>
   <canvas id="c" width="960" height="600"></canvas>
-  <div id="hint">MEDZERNÍK = krok (ťukaj rýchlo!) · A S D F G = ruksak · R = reštart · M = zvuk</div>
+  <div id="hint">MEDZERNÍK = krok (ťukaj rýchlo!) · A S D F G = ruksak · R = reštart · M = zvuk · alebo klikaj myšou</div>
 </div>
 <script>
 const cv = document.getElementById('c');
@@ -152,13 +163,55 @@ addEventListener('keydown', e => {
   if (e.code === 'Space') e.preventDefault();
   if (e.code === 'KeyM') { muted = !muted; return; }
   if (e.code === 'KeyR') { startCountdown(); return; }
-  if (state === 'title' || state === 'finish') { if (e.code === 'Space' && !e.repeat) startCountdown(); return; }
+  if (state === 'title' || state === 'finish') { if (e.code === 'Space' && !e.repeat && canRestart()) startCountdown(); return; }
   if (state !== 'play') return;
   if (e.code === 'Space' && !e.repeat) tap();
   const it = items.find(i => i.key === e.code);
   if (it && !e.repeat) useItem(it);
 });
-cv.addEventListener('mousedown', () => { if (state === 'title' || state === 'finish') startCountdown(); });
+
+// ---------- Mobil / dotyk ----------
+const TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+let finishedAt = -99, stepFlash = 0;
+const canRestart = () => state !== 'finish' || t - finishedAt > 1.5; // aby ťa ťukanie v cieli hneď nereštartovalo
+
+// rozmery slotov ruksaku (rovnaké ako v drawHUD)
+const SLOT = { sw: 92, sh: 84, gap: 8 };
+SLOT.x0 = W - (SLOT.sw + SLOT.gap) * 5 - 4; SLOT.y0 = H - SLOT.sh - 12;
+function slotAt(x, y) {
+  if (y < SLOT.y0 - 14) return -1;
+  for (let i = 0; i < 5; i++) { const sx = SLOT.x0 + i * (SLOT.sw + SLOT.gap); if (x >= sx - 4 && x <= sx + SLOT.sw + 4) return i; }
+  return -1;
+}
+const MUTE_BTN = { x: W / 2 + 210, y: 43, r: 22 };
+
+function goFullscreen() {
+  if (!TOUCH || document.fullscreenElement) return;
+  try {
+    const p = document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
+    p && p.then(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {});
+  } catch (e) {}
+}
+
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), b = cv.clientLeft;
+  const x = (e.clientX - r.left - b) * W / cv.clientWidth, y = (e.clientY - r.top - b) * H / cv.clientHeight;
+  if (Math.hypot(x - MUTE_BTN.x, y - MUTE_BTN.y) < MUTE_BTN.r + 6 && TOUCH && state !== 'title') { muted = !muted; return; }
+  if (state === 'title' || state === 'finish') { if (canRestart()) { goFullscreen(); startCountdown(); } return; }
+  if (state !== 'play') return;
+  const i = slotAt(x, y);
+  if (i >= 0) useItem(items[i]); else { tap(); stepFlash = 0.12; }
+});
+['touchstart', 'touchmove', 'gesturestart', 'dblclick', 'contextmenu'].forEach(ev => cv.addEventListener(ev, e => e.preventDefault(), { passive: false }));
+
+// prispôsobenie veľkosti obrazovke
+function fit() {
+  const extra = TOUCH ? 0 : 40;
+  const s = Math.min((innerWidth - (TOUCH ? 0 : 8)) / W, (innerHeight - extra) / H, TOUCH ? 10 : 1.4);
+  cv.style.width = Math.floor(W * s) + 'px'; cv.style.height = Math.floor(H * s) + 'px';
+}
+addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 200)); fit();
 
 function mult() { return effects.reduce((m, e) => m * e.mult, 1); }
 
@@ -195,7 +248,7 @@ function update(dt) {
   if (state === 'count') {
     const before = Math.ceil(countdown);
     countdown -= dt;
-    if (countdown <= 0) { state = 'play'; sfx.go(); addFloat('ŠTART! Ťukaj medzerník!', '#6f6'); }
+    if (countdown <= 0) { state = 'play'; sfx.go(); addFloat(TOUCH ? 'ŠTART! Ťukaj po obrazovke!' : 'ŠTART! Ťukaj medzerník!', '#6f6'); }
     else if (Math.ceil(countdown) !== before) sfx.count();
   }
   if (state === 'play') {
@@ -245,13 +298,14 @@ function update(dt) {
       if (overtaker.d > d + 190) overtaker = null;
     }
     if (d >= TOTAL) {
-      d = TOTAL; v = 0; state = 'finish';
+      d = TOTAL; v = 0; state = 'finish'; finishedAt = t;
       newBest = !best || timeMs < best;
       if (newBest) { best = timeMs; try { localStorage.setItem('magura_best', Math.round(best)); } catch (e) {} }
       sfx.win();
     }
   }
   for (const f of floaters) f.life -= dt;
+  if (stepFlash > 0) stepFlash -= dt;
   floaters = floaters.filter(f => f.life > 0);
   // kamera
   const tx = wx(d) - W * 0.32, ty = wy(d) - H * 0.6;
@@ -627,7 +681,27 @@ function drawHUD() {
   });
   // plávajúce texty
   floaters.forEach((f, i) => { ctx.globalAlpha = Math.min(1, f.life); txt(f.text, W / 2, 150 + i * 32 - (1.6 - f.life) * 20, 24, f.color); ctx.globalAlpha = 1; });
-  if (muted) txt('🔇', W - 22, 112, 18, '#fff', 'right', null);
+  if (muted && !TOUCH) txt('🔇', W - 22, 112, 18, '#fff', 'right', null);
+  if (TOUCH) drawTouchControls();
+}
+
+// tlačidlá pre dotykové zariadenia
+function drawTouchControls() {
+  // KROK – medzi minimapou a ruksakom (krok funguje ťuknutím kdekoľvek mimo ruksaku)
+  if (state === 'play' || state === 'count') {
+    const x = 316, y = H - 78, r = 62 * (stepFlash > 0 ? 0.9 : 1);
+    ctx.fillStyle = stepFlash > 0 ? 'rgba(255,210,63,0.95)' : 'rgba(255,210,63,0.7)';
+    ctx.strokeStyle = '#3a2210'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.font = '34px serif'; ctx.textAlign = 'center'; ctx.fillText('👟', x, y - 4);
+    txt('KROK', x, y + 26, 18, '#3a2210', 'center', null);
+    txt('ťukaj kdekoľvek, aj dvoma prstami', x, y - r - 8, 11, '#fff');
+  }
+  // zvuk
+  if (state !== 'title') {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.arc(MUTE_BTN.x, MUTE_BTN.y, MUTE_BTN.r, 0, 7); ctx.fill();
+    ctx.font = '20px serif'; ctx.textAlign = 'center'; ctx.fillText(muted ? '🔇' : '🔊', MUTE_BTN.x, MUTE_BTN.y + 7);
+  }
 }
 
 function overlay(alpha = 0.55) { ctx.fillStyle = `rgba(10,20,10,${alpha})`; ctx.fillRect(0, 0, W, H); }
@@ -639,8 +713,10 @@ function drawTitle() {
   txt('Beh na Chatu pod Kľačianskou Magurou', W / 2, 165, 22, '#fff');
   txt('Turčianske Kľačany 400 m → Chata 1142 m · 4,3 km · ▲ 742 m', W / 2, 192, 15, '#cfe', 'center', null);
   const lines = [
-    ['MEDZERNÍK', 'krok – ťukaj čo najrýchlejšie (držanie nepomôže!)'],
-    ['A S D F G', 'jedlo a pitie z ruksaku'],
+    ...(TOUCH ? [['ŤUKAJ', 'krok – ťukaj po obrazovke čo najrýchlejšie (aj dvoma prstami)'],
+                 ['RUKSAK', 'ťukni na jedlo alebo pitie vpravo dole']]
+              : [['MEDZERNÍK', 'krok – ťukaj čo najrýchlejšie (držanie nepomôže!)'],
+                 ['A S D F G', 'jedlo a pitie z ruksaku']]),
     ['ENERGIA', 'krok unavuje, do kopca viac. Oddych a ruksak ju dopĺňajú.'],
     ['POMALY?', 'keď sa vlečieš, predbehne ťa Chatarik René alebo Bechar!'],
   ];
@@ -656,7 +732,7 @@ function drawTitle() {
     txt('×' + String(it.mult).replace('.', ',') + ' na ' + it.dist + ' m · ' + (de > 0 ? '+' : '−') + Math.abs(de) + '⚡', x + 62, y + 70 + o, 11, it.mult < 1 ? '#a33' : '#2a6a2a', 'center', null);
     txt(it.name === 'Voda' ? '2 l (5 dúškov)' : it.uses + '× použitie', x + 62, y + 85 + o / 2, 11, '#6a4a2a', 'center', null);
   });
-  if (t % 1 < 0.7) txt('Stlač MEDZERNÍK a štartuj!', W / 2, 480, 28, '#6f6');
+  if (t % 1 < 0.7) txt(TOUCH ? 'Ťukni na obrazovku a štartuj!' : 'Stlač MEDZERNÍK a štartuj!', W / 2, 480, 28, '#6f6');
   if (best) txt('Tvoj rekord: ' + fmt(best), W / 2, 515, 18, '#fc6');
 }
 
@@ -669,7 +745,7 @@ function drawFinish() {
   const used = ITEMS_DEF.map((it, i) => it.icon + ' ' + (it.uses - items[i].uses)).join('    ');
   txt('Zjedené a vypité: ' + used, W / 2, 350, 18, '#fff', 'center', null);
   txt(passedCount ? 'Predbehli ťa: ' + passedCount + '× (René a Bechar ťa pozdravujú)' : 'Nikto ťa nepredbehol! 💪', W / 2, 380, 18, passedCount ? '#fbf' : '#6f6', 'center', null);
-  if (t % 1 < 0.7) txt('MEDZERNÍK = bežať znova', W / 2, 420, 26, '#6f6');
+  if (canRestart() && t % 1 < 0.7) txt(TOUCH ? 'Ťukni = bežať znova' : 'MEDZERNÍK = bežať znova', W / 2, 420, 26, '#6f6');
 }
 
 function draw() {
