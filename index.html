@@ -1,0 +1,698 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<title>Magura</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14210f; display: flex; align-items: center; justify-content: center; font-family: "Trebuchet MS", Verdana, sans-serif; }
+  canvas { display: block; border: 4px solid #4a3a20; border-radius: 8px; box-shadow: 0 0 40px #000; }
+  #hint { color: #9aa889; text-align: center; margin-top: 8px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div>
+  <canvas id="c" width="960" height="600"></canvas>
+  <div id="hint">MEDZERNÍK = krok (ťukaj rýchlo!) · A S D F G = ruksak · R = reštart · M = zvuk</div>
+</div>
+<script>
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+
+// ================== TRASA (podľa mapy: Turčianske Kľačany -> Chata pod Kľačianskou Magurou) ==================
+const TOTAL = 4300; // m
+// výškový profil [vzdialenosť m, nadmorská výška m]
+const PROFILE = [[0,400],[300,408],[600,422],[900,448],[1200,488],[1500,535],[1800,590],[2100,652],
+                 [2400,722],[2700,800],[3000,880],[3300,958],[3600,1032],[3900,1092],[4150,1128],[4300,1142]];
+// tvar trasy na mape (od štartu na juhu po chatu na severe)
+const ROUTE = [[213,392],[218,372],[224,352],[232,330],[241,312],[249,296],[255,272],[252,250],[245,232],
+               [236,212],[227,192],[220,172],[216,152],[215,128]];
+
+function elev(d) {
+  if (d <= 0) return PROFILE[0][1];
+  if (d >= TOTAL) return PROFILE[PROFILE.length - 1][1];
+  for (let i = 1; i < PROFILE.length; i++) {
+    const [d1, e1] = PROFILE[i], [d0, e0] = PROFILE[i - 1];
+    if (d <= d1) return e0 + (e1 - e0) * (d - d0) / (d1 - d0);
+  }
+}
+const grade = d => Math.max(0, (elev(d + 25) - elev(d - 25)) / 50);
+
+// prepočet ROUTE na kumulatívne dĺžky
+const routeLen = [0];
+for (let i = 1; i < ROUTE.length; i++) routeLen.push(routeLen[i - 1] + Math.hypot(ROUTE[i][0] - ROUTE[i - 1][0], ROUTE[i][1] - ROUTE[i - 1][1]));
+function routePoint(frac) {
+  const L = routeLen[routeLen.length - 1] * Math.min(1, Math.max(0, frac));
+  for (let i = 1; i < ROUTE.length; i++) if (L <= routeLen[i]) {
+    const k = (L - routeLen[i - 1]) / (routeLen[i] - routeLen[i - 1]);
+    return [ROUTE[i - 1][0] + (ROUTE[i][0] - ROUTE[i - 1][0]) * k, ROUTE[i - 1][1] + (ROUTE[i][1] - ROUTE[i - 1][1]) * k];
+  }
+  return ROUTE[ROUTE.length - 1];
+}
+
+// ================== SVET ==================
+const SX = 4, SY = 4;               // pixely na meter
+const wx = d => d * SX;
+const wy = d => -(elev(d) - 400) * SY;
+const forestness = d => Math.min(1, Math.max(0, (d - 750) / 450));
+
+// deterministický generátor pre kulisy
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const R = mulberry(1366);
+const rr = (a, b) => a + R() * (b - a);
+
+const back = [], front = [];
+// dedina
+const houseColors = ['#f3e6c8', '#e8d0a0', '#f5f0e6', '#d9c7a7', '#e9dccb', '#cfe0d4'];
+for (let d = 40; d < 880; d += rr(70, 110)) {
+  if (Math.abs(d - 380) < 60) continue;
+  back.push({ t: 'house', d, w: rr(70, 100), h: rr(45, 60), c: houseColors[Math.floor(R() * houseColors.length)], roof: R() < 0.5 ? '#a8432c' : '#6b4a3a' });
+  if (R() < 0.7) back.push({ t: 'apple', d: d + rr(30, 50), s: rr(0.8, 1.1) });
+  front.push({ t: 'fence', d: d - 10, len: rr(40, 70) });
+}
+back.push({ t: 'church', d: 380 });
+back.push({ t: 'villageSign', d: 15 });
+back.push({ t: 'trailSign', d: 905 });
+// les
+for (let d = 650; d < 4200; d += rr(9, 26)) {
+  const f = forestness(d);
+  if (R() > f * 0.95 + 0.05) continue;
+  const spruce = d > 1500 ? R() < 0.75 : R() < 0.45;
+  back.push({ t: spruce ? 'spruce' : 'beech', d, s: rr(0.7, 1.35), dark: rr(0, 1), off: rr(-14, 2) });
+}
+for (let d = 1000; d < 4100; d += rr(160, 320)) front.push({ t: R() < 0.7 ? 'spruce' : 'beech', d, s: rr(0.9, 1.2), dark: 1, off: 90 });
+for (let d = 1100; d < 4150; d += rr(80, 200)) back.push({ t: R() < 0.5 ? 'rock' : 'mushroom', d, s: rr(0.7, 1.2), off: 4 });
+for (let d = 1000; d < 4200; d += 300) back.push({ t: 'mark', d: d + rr(0, 60) });
+back.push({ t: 'chata', d: 4235 });
+back.push({ t: 'flag', d: TOTAL });
+back.sort((a, b) => (a.t === 'house' || a.t === 'church' || a.t === 'chata' ? -1 : 0) - (b.t === 'house' || b.t === 'church' || b.t === 'chata' ? -1 : 0));
+
+// ================== ZVUK ==================
+let audio = null, muted = false;
+function beep(freq, dur, type = 'square', vol = 0.06, slide = 0, delay = 0) {
+  if (muted) return;
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    const t0 = audio.currentTime + delay;
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t0);
+    if (slide) o.frequency.linearRampToValueAtTime(freq + slide, t0 + dur);
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(audio.destination); o.start(t0); o.stop(t0 + dur);
+  } catch (e) {}
+}
+const sfx = {
+  step: () => beep(140 + Math.random() * 40, 0.04, 'triangle', 0.05),
+  gulp: () => { beep(300, 0.08, 'sine', 0.12, 200); beep(350, 0.08, 'sine', 0.12, 250, 0.1); },
+  bad: () => beep(220, 0.35, 'sawtooth', 0.07, -120),
+  empty: () => beep(110, 0.12, 'square', 0.05),
+  count: () => beep(440, 0.15, 'square', 0.06),
+  go: () => beep(880, 0.3, 'square', 0.07),
+  bear: () => beep(70, 0.6, 'sawtooth', 0.12, -20),
+  pass: () => { beep(700, 0.08, 'triangle', 0.08, 300); beep(1000, 0.1, 'triangle', 0.08, 200, 0.1); },
+  hik: () => { beep(500, 0.06, 'square', 0.05, 300); beep(420, 0.06, 'square', 0.05, 200, 0.25); },
+  win: () => [523, 659, 784, 1046, 784, 1046].forEach((f, i) => beep(f, 0.18, 'square', 0.07, 0, i * 0.13)),
+};
+
+// ================== RUKSAK ==================
+const ITEMS_DEF = [
+  { key: 'KeyA', k: 'A', name: 'Voda',       icon: '💧', mult: 1.1, dist: 350, uses: 5 },
+  { key: 'KeyS', k: 'S', name: 'Energy gél', icon: '⚡', mult: 1.5, dist: 500, uses: 1 },
+  { key: 'KeyD', k: 'D', name: 'Domáca',     icon: '🍶', mult: 3.0, dist: 100, uses: 3 },
+  { key: 'KeyF', k: 'F', name: 'Budapeštianska bageta', icon: '🥖', mult: 0.7, dist: 700, uses: 2 },
+  { key: 'KeyG', k: 'G', name: 'Pivko',      icon: '🍺', mult: 2.0, dist: 200, uses: 2 },
+];
+
+// ================== STAV ==================
+let state = 'title';
+let d, v, energy, phase, items, effects, timeMs, countdown, lastTap, camX, camY, floaters, critter, critterTimer, best, t = 0, newBest;
+// Obiehajúci turisti: ak je tvoje priemerné tempo (za posledných ~5 s, prepočítané na rovinu) nižšie ako SLOW_V,
+// raz za 15–25 s ťa predbehne Chatarik René alebo Bechar.
+const SLOW_V = 15; // ≈ 4,8 km/h na displeji
+const RUNNERS = {
+  rene:   { name: 'Chatarik René', lines: ['Ahoj! Ja som tu dnes už druhýkrát!', 'Legíny 3/4 – to je rýchlosť!', 'Pridaj, nech ti nevychladne čaj!'] },
+  bechar: { name: 'Bechar', lines: ['Hore ťa počkám pri pivku!', 'Nefuč tak, veď to je rovinka!', 'Kto sa ponáhľa, nemá kofolu!'] },
+};
+let overtaker, avgV, otCooldown, passedCount, lastRunner;
+try { best = +localStorage.getItem('magura_best') || 0; } catch (e) { best = 0; }
+
+function reset() {
+  d = 0; v = 0; energy = 100; phase = 0; timeMs = 0; lastTap = -99; floaters = [];
+  items = ITEMS_DEF.map(i => ({ ...i }));
+  effects = []; critter = null; critterTimer = 6;
+  overtaker = null; avgV = 30; otCooldown = 8; passedCount = 0;
+  camX = wx(0) - W * 0.32; camY = wy(0) - H * 0.62;
+}
+reset();
+
+function startCountdown() { reset(); state = 'count'; countdown = 3.999; sfx.count(); }
+
+addEventListener('keydown', e => {
+  if (e.code === 'Space') e.preventDefault();
+  if (e.code === 'KeyM') { muted = !muted; return; }
+  if (e.code === 'KeyR') { startCountdown(); return; }
+  if (state === 'title' || state === 'finish') { if (e.code === 'Space' && !e.repeat) startCountdown(); return; }
+  if (state !== 'play') return;
+  if (e.code === 'Space' && !e.repeat) tap();
+  const it = items.find(i => i.key === e.code);
+  if (it && !e.repeat) useItem(it);
+});
+cv.addEventListener('mousedown', () => { if (state === 'title' || state === 'finish') startCountdown(); });
+
+function mult() { return effects.reduce((m, e) => m * e.mult, 1); }
+
+function tap() {
+  const g = grade(d);
+  const eF = 0.25 + 0.75 * energy / 100;
+  const sF = 1 / (1 + g * 2.5);
+  v += 24 * mult() * eF * sF;
+  v = Math.min(v, 220);
+  energy = Math.max(0, energy - 0.24 * (1 + g * 4));
+  lastTap = t;
+  sfx.step();
+}
+
+function useItem(it) {
+  if (it.uses <= 0) { sfx.empty(); addFloat('Prázdne!', '#f88'); return; }
+  it.uses--;
+  effects.push({ name: it.name, icon: it.icon, mult: it.mult, left: it.dist, max: it.dist });
+  // energia: čo zrýchľuje, to aj dopĺňa energiu; čo spomaľuje, to energiu uberá
+  const de = Math.round((it.mult - 1) * 50);  // Voda +5, Gél +25, Domáca +100, Pivko +50, Bageta −15
+  energy = Math.max(0, Math.min(100, energy + de));
+  const deTxt = (de > 0 ? '+' : '−') + Math.abs(de) + ' energie';
+  if (it.mult < 1) { sfx.bad(); addFloat(it.icon + ' ' + it.name + ' – ťažký žalúdok ×' + String(it.mult).replace('.', ',') + ', ' + deTxt, '#f96'); }
+  else { sfx.gulp(); addFloat(it.icon + ' ' + it.name + ' ×' + String(it.mult).replace('.', ',') + '!  ' + deTxt, '#ff6'); }
+}
+function addFloat(text, color) { floaters.push({ text, color, life: 1.6 }); }
+
+const fmt = ms => { const s = ms / 1000; return Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0'); };
+
+// ================== UPDATE ==================
+let last = performance.now();
+function update(dt) {
+  t += dt;
+  if (state === 'count') {
+    const before = Math.ceil(countdown);
+    countdown -= dt;
+    if (countdown <= 0) { state = 'play'; sfx.go(); addFloat('ŠTART! Ťukaj medzerník!', '#6f6'); }
+    else if (Math.ceil(countdown) !== before) sfx.count();
+  }
+  if (state === 'play') {
+    timeMs += dt * 1000;
+    v *= Math.pow(0.16, dt);           // trenie / únava
+    if (v < 0.3) v = 0;
+    const step = v * dt;
+    d += step; phase += step * 0.22;
+    for (const e of effects) e.left -= step;
+    effects = effects.filter(e => e.left > 0);
+    if (t - lastTap > 0.5) energy = Math.min(100, energy + 11 * dt); // oddych
+    // zvieratá a postavy v lese
+    if (forestness(d) > 0.8 && d < 3950) {
+      critterTimer -= dt;
+      if (!critter && critterTimer <= 0) {
+        const bear = Math.random() < 0.5;
+        critter = { type: bear ? 'bear' : 'hunter', d: d + 140 + Math.random() * 60, dir: Math.random() < 0.5 ? -1 : 1, talk: 0 };
+        critterTimer = 7 + Math.random() * 8;
+      }
+    }
+    if (critter) {
+      critter.d += critter.dir * (critter.type === 'bear' ? 3 : 1.2) * dt;
+      if (Math.random() < dt * 0.4) critter.dir *= -1;
+      if (!critter.said && critter.d - d < 70) { critter.said = true; critter.talk = 2.2; critter.type === 'bear' ? sfx.bear() : sfx.hik(); }
+      critter.talk -= dt;
+      if (critter.d < d - 150) critter = null;
+    }
+    // príliš pomalé tempo -> obiehanie
+    avgV += (v * (1 + grade(d) * 2.5) - avgV) * Math.min(1, dt / 5); // tempo prepočítané na rovinu
+    otCooldown -= dt;
+    if (!overtaker && avgV < SLOW_V && otCooldown <= 0 && d > 80 && d < TOTAL - 250) {
+      const who = lastRunner === 'rene' ? 'bechar' : lastRunner === 'bechar' ? 'rene' : (Math.random() < 0.5 ? 'rene' : 'bechar');
+      lastRunner = who;
+      const L = RUNNERS[who].lines;
+      overtaker = { who, d: d - 95, phase: 0, said: false, talk: 0, line: L[Math.floor(Math.random() * L.length)] };
+      otCooldown = 15 + Math.random() * 10;
+    }
+    if (overtaker) {
+      const spd = Math.max(v + 14, 30);
+      overtaker.d += spd * dt; overtaker.phase += spd * dt * 0.22;
+      if (!overtaker.said && overtaker.d > d - 8) {
+        overtaker.said = true; overtaker.talk = 2.8; passedCount++;
+        addFloat('Predbehol ťa ' + RUNNERS[overtaker.who].name + '!', '#fbf');
+        sfx.pass();
+      }
+      overtaker.talk -= dt;
+      if (overtaker.d > d + 190) overtaker = null;
+    }
+    if (d >= TOTAL) {
+      d = TOTAL; v = 0; state = 'finish';
+      newBest = !best || timeMs < best;
+      if (newBest) { best = timeMs; try { localStorage.setItem('magura_best', Math.round(best)); } catch (e) {} }
+      sfx.win();
+    }
+  }
+  for (const f of floaters) f.life -= dt;
+  floaters = floaters.filter(f => f.life > 0);
+  // kamera
+  const tx = wx(d) - W * 0.32, ty = wy(d) - H * 0.6;
+  camX += (tx - camX) * Math.min(1, dt * 8);
+  camY += (ty - camY) * Math.min(1, dt * 4);
+}
+
+// ================== KRESLENIE ==================
+const lerp = (a, b, k) => a + (b - a) * k;
+function mix(c1, c2, k) { const p = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16)); const a = p(c1), b = p(c2); return 'rgb(' + a.map((x, i) => Math.round(lerp(x, b[i], k))).join(',') + ')'; }
+
+function txt(s, x, y, size, color, align = 'center', stroke = '#000') {
+  ctx.font = `bold ${size}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.textAlign = align; ctx.lineJoin = 'round';
+  if (stroke) { ctx.lineWidth = Math.max(3, size / 6); ctx.strokeStyle = stroke; ctx.strokeText(s, x, y); }
+  ctx.fillStyle = color; ctx.fillText(s, x, y);
+}
+
+function drawSky() {
+  const f = forestness(d), p = d / TOTAL;
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, mix('#5aa9e6', '#3d7fb8', f));
+  g.addColorStop(1, mix('#cfeaf7', '#f2d9a8', p));
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // slnko
+  ctx.fillStyle = '#fff6c0'; ctx.beginPath(); ctx.arc(W - 140, 90 - p * 20, 34, 0, Math.PI * 2); ctx.fill();
+  // oblaky
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  for (let i = 0; i < 5; i++) {
+    const x = ((i * 260 - camX * 0.05 + t * 6) % (W + 300) + W + 300) % (W + 300) - 150, y = 70 + (i * 37) % 80;
+    ctx.beginPath(); ctx.arc(x, y, 22, 0, 7); ctx.arc(x + 25, y - 10, 28, 0, 7); ctx.arc(x + 55, y, 22, 0, 7); ctx.fill();
+  }
+  // vzdialené hory (Malá Fatra)
+  for (const [par, base, amp, col] of [[0.04, 0.42, 60, '#8fa9c4'], [0.12, 0.52, 45, '#5f8a6a']]) {
+    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 8) {
+      const u = x + camX * par;
+      ctx.lineTo(x, H * base - (camY * -par * 0.3) + Math.sin(u * 0.004) * amp + Math.sin(u * 0.013) * amp * 0.35);
+    }
+    ctx.lineTo(W, H); ctx.fill();
+  }
+  // les v pozadí (paralaxa)
+  if (f > 0) {
+    ctx.globalAlpha = f;
+    ctx.fillStyle = '#2d5a34';
+    for (let i = -1; i < W / 28 + 2; i++) {
+      const u = i * 28 - ((camX * 0.4) % 28);
+      const h = 70 + Math.abs(Math.sin((i + Math.floor(camX * 0.4 / 28)) * 12.9898)) * 50;
+      const by = H * 0.68;
+      ctx.beginPath(); ctx.moveTo(u, by); ctx.lineTo(u + 14, by - h); ctx.lineTo(u + 28, by); ctx.fill();
+    }
+    ctx.fillRect(0, H * 0.68 - 1, W, H);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function sxy(dd) { return [wx(dd) - camX, wy(dd) - camY]; }
+
+function drawGround() {
+  const d0 = camX / SX - 10, d1 = (camX + W) / SX + 10;
+  // tráva/lesná pôda
+  ctx.beginPath(); ctx.moveTo(-10, H + 10);
+  for (let dd = d0; dd <= d1; dd += 3) { const [x, y] = sxy(dd); ctx.lineTo(x, y); }
+  ctx.lineTo(W + 10, H + 10); ctx.closePath();
+  const f = forestness(d);
+  ctx.fillStyle = mix('#6db24a', '#3f6b2a', f); ctx.fill();
+  // chodník
+  ctx.lineWidth = 12; ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let dd = d0; dd <= d1; dd += 3) { const [x, y] = sxy(dd); ctx.lineTo(x, y + 6); }
+  const road = ctx.createLinearGradient(sxy(700)[0], 0, sxy(1000)[0], 0);
+  road.addColorStop(0, '#7d7d7d'); road.addColorStop(1, '#8a6a42');
+  ctx.strokeStyle = road; ctx.stroke();
+  ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath();
+  for (let dd = d0; dd <= d1; dd += 3) { const [x, y] = sxy(dd); ctx.lineTo(x, y); }
+  ctx.stroke();
+  // kilometrovníky
+  for (let km = 500; km < TOTAL; km += 500) {
+    if (km < d0 || km > d1) continue;
+    const [x, y] = sxy(km);
+    ctx.fillStyle = '#fff'; ctx.fillRect(x - 3, y - 24, 6, 24);
+    txt((km / 1000).toFixed(1).replace('.', ',') + ' km', x, y - 30, 12, '#fff');
+  }
+}
+
+function tree(x, y, type, s, dark) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.fillStyle = '#5a3a1e'; ctx.fillRect(-4, -20, 8, 40);
+  if (type === 'spruce') {
+    ctx.fillStyle = mix('#2f7a3a', '#1a4424', dark);
+    for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(-30 + i * 6, -14 - i * 28); ctx.lineTo(0, -60 - i * 28); ctx.lineTo(30 - i * 6, -14 - i * 28); ctx.fill(); }
+  } else {
+    ctx.fillStyle = mix('#5d9c3a', '#2f5e22', dark);
+    ctx.beginPath(); ctx.arc(0, -50, 30, 0, 7); ctx.arc(-20, -36, 20, 0, 7); ctx.arc(20, -36, 20, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawObj(o, layerFront) {
+  if (o.d < camX / SX - 60 || o.d > (camX + W) / SX + 60) return;
+  const [x, gy] = sxy(o.d);
+  const y = gy + (o.off || 0);
+  switch (o.t) {
+    case 'house': {
+      ctx.fillStyle = '#8a8070'; ctx.fillRect(x - o.w / 2, y - 6, o.w, 60);
+      ctx.fillStyle = o.c; ctx.fillRect(x - o.w / 2, y - o.h - 6, o.w, o.h);
+      ctx.fillStyle = o.roof; ctx.beginPath(); ctx.moveTo(x - o.w / 2 - 8, y - o.h - 6); ctx.lineTo(x, y - o.h - 46); ctx.lineTo(x + o.w / 2 + 8, y - o.h - 6); ctx.fill();
+      ctx.fillStyle = '#7ec8f0'; ctx.strokeStyle = '#5a3a1e'; ctx.lineWidth = 2;
+      for (const k of [-0.28, 0.28]) { ctx.fillRect(x + o.w * k - 9, y - o.h + 6, 18, 16); ctx.strokeRect(x + o.w * k - 9, y - o.h + 6, 18, 16); }
+      ctx.fillStyle = '#6b4226'; ctx.fillRect(x - 8, y - 30, 16, 24);
+      break;
+    }
+    case 'church': {
+      ctx.fillStyle = '#8a8070'; ctx.fillRect(x - 50, y - 6, 100, 60);
+      ctx.fillStyle = '#f7f1e0'; ctx.fillRect(x - 50, y - 70, 100, 64); ctx.fillRect(x - 18, y - 140, 36, 70);
+      ctx.fillStyle = '#3b6b4a'; ctx.beginPath(); ctx.moveTo(x - 22, y - 140); ctx.lineTo(x, y - 185); ctx.lineTo(x + 22, y - 140); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x - 56, y - 70); ctx.lineTo(x - 20, y - 100); ctx.lineTo(x + 20, y - 100); ctx.lineTo(x + 56, y - 70); ctx.fill();
+      ctx.strokeStyle = '#d4a017'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x, y - 185); ctx.lineTo(x, y - 205); ctx.moveTo(x - 7, y - 197); ctx.lineTo(x + 7, y - 197); ctx.stroke();
+      ctx.fillStyle = '#333'; ctx.beginPath(); ctx.arc(x, y - 115, 9, 0, 7); ctx.fill();
+      ctx.fillStyle = '#6b4226'; ctx.fillRect(x - 10, y - 36, 20, 30);
+      break;
+    }
+    case 'apple': tree(x, y, 'beech', o.s * 0.7, 0); ctx.fillStyle = '#d33';
+      for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.arc(x + Math.sin(i * 2.3) * 16 * o.s, y - 34 * o.s + Math.cos(i * 1.7) * 10, 3, 0, 7); ctx.fill(); } break;
+    case 'fence':
+      ctx.strokeStyle = '#a07040'; ctx.lineWidth = 3;
+      for (let i = 0; i <= o.len; i += 10) { const [fx, fy] = sxy(o.d + i / SX); ctx.beginPath(); ctx.moveTo(fx, fy + 22); ctx.lineTo(fx, fy + 4); ctx.stroke(); }
+      { const [a, ay] = sxy(o.d), [b, by] = sxy(o.d + o.len / SX); ctx.beginPath(); ctx.moveTo(a, ay + 9); ctx.lineTo(b, by + 9); ctx.moveTo(a, ay + 16); ctx.lineTo(b, by + 16); ctx.stroke(); }
+      break;
+    case 'spruce': case 'beech': tree(x, y, o.t, o.s, o.dark); break;
+    case 'rock': ctx.fillStyle = '#888'; ctx.beginPath(); ctx.ellipse(x, y - 4, 14 * o.s, 9 * o.s, 0, Math.PI, 0); ctx.fill(); break;
+    case 'mushroom': ctx.fillStyle = '#eee'; ctx.fillRect(x - 2, y - 10, 4, 10); ctx.fillStyle = '#c22'; ctx.beginPath(); ctx.arc(x, y - 10, 7, Math.PI, 0); ctx.fill(); break;
+    case 'mark': // zelená turistická značka na strome
+      tree(x, y, 'beech', 0.8, 0.5);
+      ctx.fillStyle = '#fff'; ctx.fillRect(x - 6, y - 22, 12, 12); ctx.fillStyle = '#1e9e3a'; ctx.fillRect(x - 6, y - 18, 12, 4); break;
+    case 'villageSign':
+      ctx.fillStyle = '#555'; ctx.fillRect(x - 2, y - 50, 4, 50);
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#1d3f8a'; ctx.lineWidth = 3; ctx.fillRect(x - 70, y - 72, 140, 26); ctx.strokeRect(x - 70, y - 72, 140, 26);
+      txt('Turčianske Kľačany', x, y - 54, 13, '#1d3f8a', 'center', null); break;
+    case 'trailSign':
+      ctx.fillStyle = '#c9a33a'; ctx.fillRect(x - 3, y - 70, 6, 70);
+      ctx.fillStyle = '#f4f4f4'; ctx.beginPath(); ctx.moveTo(x - 4, y - 88); ctx.lineTo(x + 110, y - 88); ctx.lineTo(x + 122, y - 76); ctx.lineTo(x + 110, y - 64); ctx.lineTo(x - 4, y - 64); ctx.fill();
+      ctx.fillStyle = '#1e9e3a'; ctx.fillRect(x + 100, y - 86, 8, 20);
+      txt('Chata pod Magurou', x + 50, y - 72, 10, '#222', 'center', null);
+      txt('3:00 h', x + 50, y - 66 + 2, 9, '#222', 'center', null); break;
+    case 'chata': {
+      ctx.fillStyle = '#6a6a6a'; ctx.fillRect(x - 110, y - 10, 220, 80);
+      ctx.fillStyle = '#8b5a2b'; ctx.fillRect(x - 100, y - 100, 200, 92);
+      ctx.strokeStyle = '#5e3a17'; ctx.lineWidth = 2;
+      for (let i = 0; i < 9; i++) { ctx.beginPath(); ctx.moveTo(x - 100, y - 96 + i * 10); ctx.lineTo(x + 100, y - 96 + i * 10); ctx.stroke(); }
+      ctx.fillStyle = '#4a2a1a'; ctx.beginPath(); ctx.moveTo(x - 120, y - 98); ctx.lineTo(x, y - 170); ctx.lineTo(x + 120, y - 98); ctx.fill();
+      ctx.fillStyle = '#ffd77a'; for (const k of [-60, 40]) ctx.fillRect(x + k, y - 80, 22, 22);
+      ctx.fillStyle = '#3a2210'; ctx.fillRect(x - 15, y - 50, 30, 42);
+      ctx.fillStyle = '#777'; ctx.fillRect(x + 55, y - 175, 14, 40);
+      ctx.fillStyle = 'rgba(220,220,220,0.6)'; for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(x + 62 + Math.sin(t * 2 + i) * 6, y - 185 - i * 16 - (t * 10 % 16), 7 + i * 2, 0, 7); ctx.fill(); }
+      ctx.fillStyle = '#f3e3b0'; ctx.fillRect(x - 95, y - 140, 190, 26); ctx.strokeStyle = '#4a2a1a'; ctx.strokeRect(x - 95, y - 140, 190, 26);
+      txt('CHATA pod Kľačianskou Magurou', x, y - 122, 12, '#4a2a1a', 'center', null);
+      break;
+    }
+    case 'flag':
+      ctx.fillStyle = '#ddd'; ctx.fillRect(x - 2, y - 90, 4, 90);
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) { ctx.fillStyle = (i + j) % 2 ? '#000' : '#fff'; ctx.fillRect(x + 2 + i * 10, y - 90 + j * 10 + Math.sin(t * 6 + i) * 2, 10, 10); }
+      txt('CIEĽ', x, y - 98, 16, '#ff0'); break;
+  }
+}
+
+function drawHiker() {
+  const [x, y] = sxy(d);
+  const g = grade(d);
+  const sw = Math.sin(phase), moving = v > 1;
+  const swing = moving ? sw : 0;
+  ctx.save(); ctx.translate(x, y + 2);
+  ctx.rotate(-Math.atan(g) * 0.6);
+  const lean = Math.min(14, 4 + v * 0.12);
+  ctx.lineCap = 'round'; ctx.lineWidth = 6;
+  // nohy
+  for (const s of [1, -1]) {
+    const a = swing * s * 0.8;
+    const kx = Math.sin(a) * 14, ky = -16;
+    ctx.strokeStyle = s > 0 ? '#2b3e6b' : '#22325a';
+    ctx.beginPath(); ctx.moveTo(lean * 0.3, -32); ctx.lineTo(kx + 2, ky); ctx.lineTo(kx + Math.sin(a - 0.6) * 10, 0); ctx.stroke();
+    ctx.fillStyle = '#5a2e12'; ctx.fillRect(kx + Math.sin(a - 0.6) * 10 - 3, -4, 12, 5);
+  }
+  // ruksak
+  ctx.fillStyle = '#e06a1a'; ctx.strokeStyle = '#8a3a0a'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(-14 + lean * 0.3, -62, 14, 28, 4); ctx.fill(); ctx.stroke();
+  // telo
+  ctx.lineWidth = 9; ctx.strokeStyle = '#d93a3a';
+  ctx.beginPath(); ctx.moveTo(lean * 0.3, -32); ctx.lineTo(lean, -60); ctx.stroke();
+  // ruky
+  ctx.lineWidth = 5; ctx.strokeStyle = '#f0c090';
+  for (const s of [1, -1]) { const a = -swing * s * 0.9; ctx.beginPath(); ctx.moveTo(lean, -56); ctx.lineTo(lean + Math.sin(a) * 14 + 4, -44); ctx.lineTo(lean + Math.sin(a) * 18 + 10, -36); ctx.stroke(); }
+  // hlava
+  ctx.fillStyle = '#f0c090'; ctx.beginPath(); ctx.arc(lean + 3, -70, 9, 0, 7); ctx.fill();
+  ctx.fillStyle = '#2a6ad9'; ctx.beginPath(); ctx.arc(lean + 3, -72, 9, Math.PI, 0); ctx.fill(); ctx.fillRect(lean + 3, -74, 13, 3);
+  ctx.fillStyle = '#000'; ctx.fillRect(lean + 7, -71, 2, 2);
+  ctx.restore();
+  // pot pri nízkej energii
+  if (energy < 25 && state === 'play') { ctx.fillStyle = '#7cf'; for (let i = 0; i < 3; i++) { const k = (t * 1.5 + i / 3) % 1; ctx.beginPath(); ctx.arc(x + 14 + i * 5, y - 80 + k * 30, 2.5, 0, 7); ctx.fill(); } }
+  // efekty – bublinky nad hlavou
+  effects.forEach((e, i) => { ctx.font = '16px serif'; ctx.textAlign = 'center'; ctx.fillText(e.icon, x - 10 + i * 18, y - 92 - Math.sin(t * 4 + i) * 3); });
+}
+
+function bubble(x, y, s) {
+  ctx.font = 'bold 14px "Trebuchet MS"'; const w = ctx.measureText(s).width + 16;
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(x - w / 2, y - 26, w, 24, 8); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x - 6, y - 2); ctx.lineTo(x, y + 8); ctx.lineTo(x + 6, y - 2); ctx.fill();
+  txt(s, x, y - 9, 14, '#000', 'center', null);
+}
+
+function drawOvertaker() {
+  const o = overtaker; if (!o) return;
+  const [x, gy] = sxy(o.d); const y = gy - 3;
+  const g = grade(o.d), sw = Math.sin(o.phase), rene = o.who === 'rene';
+  ctx.save(); ctx.translate(x, y); ctx.rotate(-Math.atan(g) * 0.6);
+  const lean = 10; ctx.lineCap = 'round';
+  // nohy
+  for (const s of [1, -1]) {
+    const a = sw * s * 0.9, kx = Math.sin(a) * 14, fx = kx + Math.sin(a - 0.6) * 10;
+    if (rene) {
+      // 3/4 legíny: čierne po polovicu lýtka, potom holé lýtka
+      ctx.lineWidth = 5; ctx.strokeStyle = '#f0c090';
+      ctx.beginPath(); ctx.moveTo(kx + 2, -16); ctx.lineTo(fx, 0); ctx.stroke();
+      ctx.strokeStyle = s > 0 ? '#111' : '#222'; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.moveTo(lean * 0.3, -32); ctx.lineTo(kx + 2, -16); ctx.lineTo(kx + 2 + (fx - kx - 2) * 0.45, -9); ctx.stroke();
+      ctx.fillStyle = '#19c'; ctx.fillRect(fx - 3, -4, 12, 5);
+    } else {
+      ctx.lineWidth = 8; ctx.strokeStyle = s > 0 ? '#556' : '#445';
+      ctx.beginPath(); ctx.moveTo(lean * 0.3, -32); ctx.lineTo(kx + 2, -16); ctx.lineTo(fx, 0); ctx.stroke();
+      ctx.fillStyle = '#333'; ctx.fillRect(fx - 3, -4, 13, 6);
+    }
+  }
+  // telo
+  if (rene) {
+    ctx.lineWidth = 8; ctx.strokeStyle = '#ffcc00';
+    ctx.beginPath(); ctx.moveTo(lean * 0.3, -32); ctx.lineTo(lean, -60); ctx.stroke();
+  } else {
+    ctx.fillStyle = '#c0392b'; ctx.beginPath(); ctx.ellipse(lean * 0.6 + 3, -46, 15, 18, 0.15, 0, 7); ctx.fill(); // brucho
+  }
+  // ruky
+  ctx.lineWidth = 5; ctx.strokeStyle = '#f0c090';
+  for (const s of [1, -1]) { const a = -sw * s * 1.1; ctx.beginPath(); ctx.moveTo(lean, -56); ctx.lineTo(lean + Math.sin(a) * 14 + 4, -44); ctx.lineTo(lean + Math.sin(a) * 18 + 10, -36); ctx.stroke(); }
+  // hlava
+  ctx.fillStyle = '#f0c090'; ctx.beginPath(); ctx.arc(lean + 3, -70, rene ? 9 : 10, 0, 7); ctx.fill();
+  if (rene) { ctx.fillStyle = '#d33'; ctx.fillRect(lean - 6, -76, 18, 4); } // čelenka
+  else { ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(lean, -76, 3, 0, 7); ctx.fill(); } // lesklá pleš
+  ctx.fillStyle = '#000'; ctx.fillRect(lean + 8, -71, 2, 2);
+  ctx.restore();
+  txt(RUNNERS[o.who].name, x + 8, y - 90, 12, rene ? '#ffdd55' : '#ff9a8a');
+  if (o.talk > 0) bubble(x + 8, y - 110, o.line);
+}
+
+function drawCritter() {
+  if (!critter) return;
+  const [x, gy] = sxy(critter.d); const y = gy - 8;
+  ctx.save(); ctx.translate(x, y); ctx.scale(critter.dir, 1);
+  if (critter.type === 'bear') {
+    const b = Math.sin(t * 6) * 2;
+    ctx.fillStyle = '#5a3a1e';
+    ctx.beginPath(); ctx.ellipse(0, -28 + b, 34, 22, 0, 0, 7); ctx.fill();
+    for (const lx of [-22, -8, 10, 22]) ctx.fillRect(lx - 5, -14, 10, 16);
+    ctx.beginPath(); ctx.arc(32, -38 + b, 15, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(26, -52 + b, 6, 0, 7); ctx.arc(38, -52 + b, 6, 0, 7); ctx.fill();
+    ctx.fillStyle = '#c8a070'; ctx.beginPath(); ctx.ellipse(44, -35 + b, 7, 5, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(49, -36 + b, 2.5, 0, 7); ctx.arc(36, -42 + b, 2, 0, 7); ctx.fill();
+  } else {
+    ctx.rotate(Math.sin(t * 2.5) * 0.18); // potáca sa
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#3a4a2a'; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(0, -30); ctx.lineTo(-6, 0); ctx.moveTo(0, -30); ctx.lineTo(7, 0); ctx.stroke();
+    ctx.lineWidth = 11; ctx.strokeStyle = '#4b6b30'; ctx.beginPath(); ctx.moveTo(0, -30); ctx.lineTo(0, -58); ctx.stroke();
+    ctx.strokeStyle = '#3a2210'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-10, -66); ctx.lineTo(8, -20); ctx.stroke(); // puška na chrbte
+    ctx.fillStyle = '#f0b890'; ctx.beginPath(); ctx.arc(2, -68, 9, 0, 7); ctx.fill();
+    ctx.fillStyle = '#e33'; ctx.beginPath(); ctx.arc(10, -67, 3.5, 0, 7); ctx.fill(); // červený nos
+    ctx.fillStyle = '#3d5a2a'; ctx.fillRect(-10, -80, 22, 5); ctx.fillRect(-5, -88, 13, 9);
+    ctx.fillStyle = '#c33'; ctx.fillRect(6, -86, 2, 6); // pierko
+    ctx.strokeStyle = '#f0b890'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(2, -54); ctx.lineTo(16, -60); ctx.stroke();
+    ctx.fillStyle = '#4a8a3a'; ctx.fillRect(14, -74, 6, 16); // fľaša
+  }
+  ctx.restore();
+  if (critter.talk > 0) bubble(x, y - (critter.type === 'bear' ? 70 : 100), critter.type === 'bear' ? 'MRRRR...' : 'Hik! Kde je moja srna?');
+}
+
+function drawMinimap() {
+  const bx = 12, by = H - 262, bw = 170, bh = 250;
+  ctx.fillStyle = 'rgba(244,236,214,0.94)'; ctx.strokeStyle = '#4a3a20'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 10); ctx.fill(); ctx.stroke();
+  txt('LIVE TRACKING', bx + bw / 2, by + 18, 12, '#4a3a20', 'center', null);
+  // mapa: les a dedina
+  const mx = bx + 10, my = by + 26, mw = bw - 20, mh = 150;
+  ctx.fillStyle = '#cfe3b5'; ctx.fillRect(mx, my, mw, mh);
+  ctx.fillStyle = '#a9cf8f'; ctx.fillRect(mx, my, mw, mh * 0.72);
+  ctx.fillStyle = '#e6d8c0'; ctx.fillRect(mx, my + mh * 0.84, mw, mh * 0.16);
+  ctx.fillStyle = '#9bb'; ctx.fillRect(mx, my + mh * 0.95, mw, 3); // Váh
+  // vrstevnice
+  ctx.strokeStyle = 'rgba(120,90,40,0.25)'; ctx.lineWidth = 1;
+  for (let i = 1; i < 8; i++) { ctx.beginPath(); ctx.ellipse(mx + mw * 0.45, my + 8, mw * 0.09 * i, mh * 0.1 * i, 0, 0, Math.PI); ctx.stroke(); }
+  const minX = 205, maxX = 263, minY = 120, maxY = 400;
+  const sc = Math.min(mw / (maxX - minX), mh / (maxY - minY));
+  const P = ([px, py]) => [mx + mw / 2 + (px - (minX + maxX) / 2) * sc * 2.2, my + (py - minY) * sc];
+  // celá trasa
+  ctx.lineWidth = 4; ctx.strokeStyle = '#1e9e3a'; ctx.setLineDash([5, 4]); ctx.beginPath();
+  ROUTE.forEach(p => ctx.lineTo(...P(p))); ctx.stroke(); ctx.setLineDash([]);
+  // prejdená časť
+  ctx.strokeStyle = '#d93a3a'; ctx.lineWidth = 4; ctx.beginPath();
+  for (let k = 0; k <= 1.0001; k += 0.01) { if (k > d / TOTAL) break; ctx.lineTo(...P(routePoint(k))); }
+  ctx.lineTo(...P(routePoint(d / TOTAL))); ctx.stroke();
+  const [sx0, sy0] = P(ROUTE[0]); ctx.font = '13px serif'; ctx.textAlign = 'center'; ctx.fillText('🏘️', sx0 + 18, sy0 + 4);
+  const [ex, ey] = P(ROUTE[ROUTE.length - 1]); ctx.fillText('🛖', ex + 18, ey + 4);
+  const [px, py] = P(routePoint(d / TOTAL));
+  ctx.fillStyle = 'rgba(217,58,58,0.3)'; ctx.beginPath(); ctx.arc(px, py, 7 + Math.sin(t * 6) * 3, 0, 7); ctx.fill();
+  ctx.fillStyle = '#d93a3a'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(px, py, 5, 0, 7); ctx.fill(); ctx.stroke();
+  // výškový profil
+  const py0 = my + mh + 8, ph = 44;
+  ctx.fillStyle = '#e9dfc4'; ctx.fillRect(mx, py0, mw, ph);
+  ctx.beginPath(); ctx.moveTo(mx, py0 + ph);
+  for (let i = 0; i <= 50; i++) { const dd = TOTAL * i / 50; ctx.lineTo(mx + mw * i / 50, py0 + ph - (elev(dd) - 380) / 780 * ph); }
+  ctx.lineTo(mx + mw, py0 + ph); ctx.fillStyle = '#b8a27a'; ctx.fill();
+  const kx = mx + mw * d / TOTAL; ctx.fillStyle = '#d93a3a'; ctx.fillRect(kx - 1, py0, 2, ph);
+  txt(Math.round(elev(d)) + ' m n. m.', bx + bw / 2, py0 + ph + 4 + 10, 11, '#4a3a20', 'center', null);
+}
+
+function drawHUD() {
+  // čas
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.roundRect(12, 12, 190, 62, 10); ctx.fill();
+  txt('⏱ ' + fmt(timeMs), 22, 48, 30, '#fff', 'left');
+  txt(best ? 'Rekord: ' + fmt(best) : 'Rekord: –', 22, 66, 12, '#fc6', 'left', null);
+  // stred: vzdialenosť, výška, sklon
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.roundRect(W / 2 - 170, 12, 340, 62, 10); ctx.fill();
+  txt((d / 1000).toFixed(2).replace('.', ',') + ' / 4,30 km', W / 2, 40, 22, '#fff');
+  txt('▲ ' + Math.round(elev(d)) + ' m   ·   sklon ' + Math.round(grade(d) * 100) + ' %   ·   tempo ' + (v * 0.32).toFixed(1).replace('.', ',') + ' km/h', W / 2, 64, 13, '#cfe', 'center', null);
+  // energia
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.roundRect(W - 232, 12, 220, 62, 10); ctx.fill();
+  txt('ENERGIA', W - 220, 34, 14, '#fff', 'left');
+  const m = mult();
+  txt('rýchlosť ×' + m.toFixed(2).replace('.', ','), W - 22, 34, 14, m > 1 ? '#6f6' : m < 1 ? '#f96' : '#fff', 'right');
+  ctx.fillStyle = '#222'; ctx.fillRect(W - 220, 44, 196, 18);
+  const ec = energy > 50 ? '#4caf50' : energy > 25 ? '#e5b62b' : '#e5462b';
+  ctx.fillStyle = ec; ctx.fillRect(W - 220, 44, 196 * energy / 100, 18);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.strokeRect(W - 220, 44, 196, 18);
+  if (energy < 25 && state === 'play') txt('Si vyfučaný – chvíľu oddychuj!', W - 122, 92, 13, '#f96');
+
+  // ruksak
+  const sw = 92, sh = 84, gap = 8, x0 = W - (sw + gap) * 5 - 4, y0 = H - sh - 12;
+  ctx.fillStyle = 'rgba(80,50,20,0.85)'; ctx.beginPath(); ctx.roundRect(x0 - 10, y0 - 30, (sw + gap) * 5 + 12, sh + 38, 12); ctx.fill();
+  txt('🎒 RUKSAK', x0, y0 - 10, 14, '#fda', 'left', null);
+  items.forEach((it, i) => {
+    const x = x0 + i * (sw + gap), y = y0;
+    const has = it.uses > 0, active = effects.some(e => e.name === it.name);
+    ctx.fillStyle = has ? (active ? '#f7e08a' : '#f3e6c8') : '#8a7a66';
+    ctx.strokeStyle = active ? '#ff0' : '#3a2210'; ctx.lineWidth = active ? 4 : 2;
+    ctx.beginPath(); ctx.roundRect(x, y, sw, sh, 8); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#3a2210'; ctx.beginPath(); ctx.roundRect(x + 4, y + 4, 20, 20, 4); ctx.fill();
+    txt(it.k, x + 14, y + 19, 14, '#fff', 'center', null);
+    ctx.globalAlpha = has ? 1 : 0.35; ctx.font = '26px serif'; ctx.textAlign = 'center'; ctx.fillText(it.icon, x + sw / 2 + 8, y + 32); ctx.globalAlpha = 1;
+    const nl = it.name.length > 12 ? it.name.split(" ") : [it.name];
+    if (nl.length > 1) { txt(nl[0], x + sw / 2, y + 45, 11, '#3a2210', 'center', null); txt(nl.slice(1).join(' '), x + sw / 2, y + 57, 11, '#3a2210', 'center', null); }
+    else txt(it.name, x + sw / 2, y + 52, 12, '#3a2210', 'center', null);
+    const cnt = it.name === 'Voda' ? (it.uses * 0.4).toFixed(1).replace('.', ',') + ' l' : it.uses + '×';
+    txt(cnt + '  ·  ×' + String(it.mult).replace('.', ','), x + sw / 2, y + 68, 11, '#6a4a2a', 'center', null);
+    txt(it.dist + ' m', x + sw / 2, y + 80, 10, '#6a4a2a', 'center', null);
+  });
+  // aktívne účinky
+  effects.forEach((e, i) => {
+    const x = x0 + 120, y = y0 - 56 - i * 22;
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.roundRect(x, y - 15, 340, 20, 6); ctx.fill();
+    txt(e.icon + ' ' + e.name + ' ×' + String(e.mult).replace('.', ','), x + 8, y, 13, e.mult >= 1 ? '#bfb' : '#fb9', 'left', null);
+    ctx.fillStyle = '#333'; ctx.fillRect(x + 215, y - 10, 75, 10);
+    ctx.fillStyle = e.mult >= 1 ? '#6c6' : '#e84'; ctx.fillRect(x + 215, y - 10, 75 * e.left / e.max, 10);
+    txt(Math.ceil(e.left) + ' m', x + 334, y, 12, '#fff', 'right', null);
+  });
+  // plávajúce texty
+  floaters.forEach((f, i) => { ctx.globalAlpha = Math.min(1, f.life); txt(f.text, W / 2, 150 + i * 32 - (1.6 - f.life) * 20, 24, f.color); ctx.globalAlpha = 1; });
+  if (muted) txt('🔇', W - 22, 112, 18, '#fff', 'right', null);
+}
+
+function overlay(alpha = 0.55) { ctx.fillStyle = `rgba(10,20,10,${alpha})`; ctx.fillRect(0, 0, W, H); }
+
+function drawTitle() {
+  overlay(0.6);
+  const b = Math.sin(t * 2) * 6;
+  txt('MAGURA', W / 2, 120 + b, 84, '#ffd23f', 'center', '#3a2210');
+  txt('Beh na Chatu pod Kľačianskou Magurou', W / 2, 165, 22, '#fff');
+  txt('Turčianske Kľačany 400 m → Chata 1142 m · 4,3 km · ▲ 742 m', W / 2, 192, 15, '#cfe', 'center', null);
+  const lines = [
+    ['MEDZERNÍK', 'krok – ťukaj čo najrýchlejšie (držanie nepomôže!)'],
+    ['A S D F G', 'jedlo a pitie z ruksaku'],
+    ['ENERGIA', 'krok unavuje, do kopca viac. Oddych a ruksak ju dopĺňajú.'],
+    ['POMALY?', 'keď sa vlečieš, predbehne ťa Chatarik René alebo Bechar!'],
+  ];
+  lines.forEach(([k, s], i) => { txt(k, W / 2 - 150, 232 + i * 25, 16, '#ffd23f', 'right'); txt(s, W / 2 - 135, 232 + i * 25, 15, '#fff', 'left', null); });
+  ITEMS_DEF.forEach((it, i) => {
+    const x = W / 2 - 330 + i * 135, y = 340;
+    ctx.fillStyle = 'rgba(243,230,200,0.95)'; ctx.beginPath(); ctx.roundRect(x, y, 125, 92, 10); ctx.fill();
+    ctx.font = '28px serif'; ctx.textAlign = 'center'; ctx.fillText(it.icon, x + 62, y + 34);
+    const nl = it.name.length > 12 ? it.name.split(' ') : [it.name], two = nl.length > 1, o = two ? 6 : 0;
+    if (two) { txt('[' + it.k + '] ' + nl[0], x + 62, y + 50, 12, '#3a2210', 'center', null); txt(nl.slice(1).join(' '), x + 62, y + 63, 12, '#3a2210', 'center', null); }
+    else txt('[' + it.k + '] ' + it.name, x + 62, y + 54, 13, '#3a2210', 'center', null);
+    const de = Math.round((it.mult - 1) * 50);
+    txt('×' + String(it.mult).replace('.', ',') + ' na ' + it.dist + ' m · ' + (de > 0 ? '+' : '−') + Math.abs(de) + '⚡', x + 62, y + 70 + o, 11, it.mult < 1 ? '#a33' : '#2a6a2a', 'center', null);
+    txt(it.name === 'Voda' ? '2 l (5 dúškov)' : it.uses + '× použitie', x + 62, y + 85 + o / 2, 11, '#6a4a2a', 'center', null);
+  });
+  if (t % 1 < 0.7) txt('Stlač MEDZERNÍK a štartuj!', W / 2, 480, 28, '#6f6');
+  if (best) txt('Tvoj rekord: ' + fmt(best), W / 2, 515, 18, '#fc6');
+}
+
+function drawFinish() {
+  overlay(0.5);
+  txt('🏔️ SI HORE! 🏔️', W / 2, 150, 56, '#ffd23f', 'center', '#3a2210');
+  txt('Chata pod Kľačianskou Magurou, 1142 m n. m.', W / 2, 190, 20, '#fff');
+  txt('Čas: ' + fmt(timeMs), W / 2, 260, 48, '#fff');
+  txt(newBest ? '🏆 NOVÝ REKORD! 🏆' : 'Rekord: ' + fmt(best), W / 2, 305, 24, '#fc6');
+  const used = ITEMS_DEF.map((it, i) => it.icon + ' ' + (it.uses - items[i].uses)).join('    ');
+  txt('Zjedené a vypité: ' + used, W / 2, 350, 18, '#fff', 'center', null);
+  txt(passedCount ? 'Predbehli ťa: ' + passedCount + '× (René a Bechar ťa pozdravujú)' : 'Nikto ťa nepredbehol! 💪', W / 2, 380, 18, passedCount ? '#fbf' : '#6f6', 'center', null);
+  if (t % 1 < 0.7) txt('MEDZERNÍK = bežať znova', W / 2, 420, 26, '#6f6');
+}
+
+function draw() {
+  drawSky();
+  for (const o of back) drawObj(o);
+  drawGround();
+  drawCritter();
+  drawHiker();
+  drawOvertaker();
+  for (const o of front) drawObj(o, true);
+  drawMinimap();
+  if (state === 'title') { drawTitle(); return; }
+  drawHUD();
+  if (state === 'count') { overlay(0.25); txt(Math.ceil(countdown) > 0 ? String(Math.ceil(countdown)) : '', W / 2, H / 2, 120, '#ffd23f'); }
+  if (state === 'finish') drawFinish();
+}
+
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  update(dt); draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
