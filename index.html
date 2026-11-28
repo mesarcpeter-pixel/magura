@@ -153,13 +153,13 @@ function reset() {
 }
 reset();
 
-function startCountdown() { reset(); state = 'count'; countdown = 3.999; sfx.count(); }
+function startCountdown() { reset(); drunk = 0; unlockedBy = ''; state = 'count'; countdown = 3.999; sfx.count(); }
 
 addEventListener('keydown', e => {
   if (e.code === 'Space') e.preventDefault();
   if (e.code === 'KeyM') { muted = !muted; return; }
   if (e.code === 'KeyR') { startCountdown(); return; }
-  if (state === 'title' || state === 'finish') { if (e.code === 'Space' && !e.repeat && canRestart()) startCountdown(); return; }
+  if (state !== 'play' && state !== 'count') { if (!e.repeat) screenInput(e.code); return; }
   if (state !== 'play') return;
   if (e.code === 'Space' && !e.repeat) tap();
   const it = items.find(i => i.key === e.code);
@@ -169,7 +169,41 @@ addEventListener('keydown', e => {
 // ---------- Mobil / dotyk ----------
 const TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 let finishedAt = -99, stepFlash = 0;
-const canRestart = () => state !== 'finish' || t - finishedAt > 1.5; // aby ťa ťukanie v cieli hneď nereštartovalo
+const canRestart = () => t - finishedAt > 1.3; // aby ťa ťukanie v cieli hneď nepreklikalo ďalej
+
+// ---------- Časový limit a rozvetvenie v cieli ----------
+const LIMIT = TOUCH ? 90000 : 120000;   // PC 2:00, telefón 1:30
+const POLDECI = 4;
+let drunk = 0, unlockedBy = '';         // koľko poldecí vypil a ako sa dostal na chatu ('cas' | 'poldece')
+const BTN_END   = { x: W / 2 - 260, y: 372, w: 230, h: 74 };
+const BTN_DRINK = { x: W / 2 + 30,  y: 372, w: 230, h: 74 };
+const inBtn = (b, x, y) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+function setScreen(s) { state = s; finishedAt = t; }
+
+function screenInput(code, x, y) {
+  const go = code === 'Space' || code === 'Enter' || code === 'tap';
+  if (state === 'title') { if (go) { goFullscreen(); startCountdown(); } return; }
+  if (!canRestart()) return;
+  if (state === 'finish') { if (go) { unlockedBy = 'cas'; setScreen('level2'); sfx.win(); } return; }
+  if (state === 'fail') {
+    const end = code === 'Digit1' || code === 'Numpad1' || (code === 'tap' && inBtn(BTN_END, x, y));
+    const drink = code === 'Digit2' || code === 'Numpad2' || (code === 'tap' && inBtn(BTN_DRINK, x, y));
+    if (end) { setScreen('end'); sfx.bad(); }
+    if (drink) { drunk = 0; setScreen('drink'); }
+    return;
+  }
+  if (state === 'drink') {
+    if (go && drunk < POLDECI) {
+      drunk++; sfx.gulp(); finishedAt = t - 1.3 + 0.15; // krátka pauza medzi poldecami
+      addFloat(['Na zdravie!', 'Fuuu, to páli!', 'Ešte jedno...', 'Chata je tvoja!'][drunk - 1], drunk === POLDECI ? '#6f6' : '#ff6');
+      if (drunk === POLDECI) { unlockedBy = 'poldece'; setTimeout(() => { if (state === 'drink') { setScreen('level2'); sfx.win(); } }, 1400); }
+    }
+    return;
+  }
+  if (state === 'level2') { if (go) startL2(); return; }
+  if (state === 'l2') { l2Input(code, x, y); return; }
+  if (state === 'end' || state === 'l2end') { if (go) startCountdown(); }
+}
 
 // rozmery slotov ruksaku (rovnaké ako v drawHUD)
 const SLOT = { sw: 92, sh: 84, gap: 8 };
@@ -196,7 +230,7 @@ cv.addEventListener('pointerdown', e => {
   // pri otočení o 90° sa os x hry kreslí zhora nadol a os y sprava doľava
   const x = W / 2 + (portrait ? dy : dx) / s, y = H / 2 + (portrait ? -dx : dy) / s;
   if (Math.hypot(x - MUTE_BTN.x, y - MUTE_BTN.y) < MUTE_BTN.r + 6 && TOUCH && state !== 'title') { muted = !muted; return; }
-  if (state === 'title' || state === 'finish') { if (canRestart()) { goFullscreen(); startCountdown(); } return; }
+  if (state !== 'play' && state !== 'count') { screenInput('tap', x, y); return; }
   if (state !== 'play') return;
   const i = slotAt(x, y);
   if (i >= 0) useItem(items[i]); else { tap(); stepFlash = 0.12; }
@@ -252,11 +286,13 @@ function useItem(it) {
 function addFloat(text, color) { floaters.push({ text, color, life: 1.6 }); }
 
 const fmt = ms => { const s = ms / 1000; return Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0'); };
+const fmtShort = ms => { const s = Math.round(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
 // ================== UPDATE ==================
 let last = performance.now();
 function update(dt) {
   t += dt;
+  updateL2(dt);
   if (state === 'count') {
     const before = Math.ceil(countdown);
     countdown -= dt;
@@ -310,10 +346,10 @@ function update(dt) {
       if (overtaker.d > d + 190) overtaker = null;
     }
     if (d >= TOTAL) {
-      d = TOTAL; v = 0; state = 'finish'; finishedAt = t;
+      d = TOTAL; v = 0; finishedAt = t;
       newBest = !best || timeMs < best;
       if (newBest) { best = timeMs; try { localStorage.setItem('magura_best', Math.round(best)); } catch (e) {} }
-      sfx.win();
+      if (timeMs <= LIMIT) { state = 'finish'; sfx.win(); } else { state = 'fail'; sfx.bad(); }
     }
   }
   for (const f of floaters) f.life -= dt;
@@ -645,8 +681,10 @@ function drawMinimap() {
 function drawHUD() {
   // čas
   ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.roundRect(12, 12, 190, 62, 10); ctx.fill();
-  txt('⏱ ' + fmt(timeMs), 22, 48, 30, '#fff', 'left');
-  txt(best ? 'Rekord: ' + fmt(best) : 'Rekord: –', 22, 66, 12, '#fc6', 'left', null);
+  const over = timeMs > LIMIT;
+  txt('⏱ ' + fmt(timeMs), 22, 48, 30, over ? '#f66' : '#fff', 'left');
+  txt('Limit ' + fmtShort(LIMIT) + (best ? '  ·  Rekord ' + fmt(best) : ''), 22, 66, 12, over ? '#f88' : '#fc6', 'left', null);
+  if (over && state === 'play' && t % 1 < 0.6) txt('⏰ Limit prešvihnutý – chata bude zavretá!', W / 2, 98, 16, '#f88');
   // stred: vzdialenosť, výška, sklon
   ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.roundRect(W / 2 - 170, 12, 340, 62, 10); ctx.fill();
   txt((d / 1000).toFixed(2).replace('.', ',') + ' / 4,30 km', W / 2, 40, 22, '#fff');
@@ -692,7 +730,7 @@ function drawHUD() {
     txt(Math.ceil(e.left) + ' m', x + 334, y, 12, '#fff', 'right', null);
   });
   // plávajúce texty
-  floaters.forEach((f, i) => { ctx.globalAlpha = Math.min(1, f.life); txt(f.text, W / 2, 150 + i * 32 - (1.6 - f.life) * 20, 24, f.color); ctx.globalAlpha = 1; });
+  if (state === 'play' || state === 'count') floaters.forEach((f, i) => { ctx.globalAlpha = Math.min(1, f.life); txt(f.text, W / 2, 150 + i * 32 - (1.6 - f.life) * 20, 24, f.color); ctx.globalAlpha = 1; });
   if (muted && !TOUCH) txt('🔇', W - 22, 112, 18, '#fff', 'right', null);
   if (TOUCH) drawTouchControls();
 }
@@ -731,8 +769,9 @@ function drawTitle() {
                  ['A S D F G', 'jedlo a pitie z ruksaku']]),
     ['ENERGIA', 'krok unavuje, do kopca viac. Oddych a ruksak ju dopĺňajú.'],
     ['POMALY?', 'keď sa vlečieš, predbehne ťa Chatarik René alebo Bechar!'],
+    ['LIMIT ' + fmtShort(LIMIT), 'stihni to na chatu, inak ťa chatár dnu len tak nepustí!'],
   ];
-  lines.forEach(([k, s], i) => { txt(k, W / 2 - 150, 232 + i * 25, 16, '#ffd23f', 'right'); txt(s, W / 2 - 135, 232 + i * 25, 15, '#fff', 'left', null); });
+  lines.forEach(([k, s], i) => { txt(k, W / 2 - 150, 226 + i * 22, 15, '#ffd23f', 'right'); txt(s, W / 2 - 135, 226 + i * 22, 14, '#fff', 'left', null); });
   ITEMS_DEF.forEach((it, i) => {
     const x = W / 2 - 330 + i * 135, y = 340;
     ctx.fillStyle = 'rgba(243,230,200,0.95)'; ctx.beginPath(); ctx.roundRect(x, y, 125, 92, 10); ctx.fill();
@@ -748,19 +787,408 @@ function drawTitle() {
   if (best) txt('Tvoj rekord: ' + fmt(best), W / 2, 515, 18, '#fc6');
 }
 
+function runStats(y) {
+  const used = ITEMS_DEF.map((it, i) => it.icon + ' ' + (it.uses - items[i].uses)).join('    ');
+  txt('Zjedené a vypité: ' + used, W / 2, y, 18, '#fff', 'center', null);
+  txt(passedCount ? 'Predbehli ťa: ' + passedCount + '× (René a Bechar ťa pozdravujú)' : 'Nikto ťa nepredbehol! 💪', W / 2, y + 30, 18, passedCount ? '#fbf' : '#6f6', 'center', null);
+}
+const blink = s => { if (canRestart() && t % 1 < 0.7) txt(s, W / 2, 470, 26, '#6f6'); };
+const goKey = TOUCH ? 'Ťukni' : 'MEDZERNÍK';
+
+// úspech – stihol limit
 function drawFinish() {
   overlay(0.5);
-  txt('🏔️ SI HORE! 🏔️', W / 2, 150, 56, '#ffd23f', 'center', '#3a2210');
-  txt('Chata pod Kľačianskou Magurou, 1142 m n. m.', W / 2, 190, 20, '#fff');
-  txt('Čas: ' + fmt(timeMs), W / 2, 260, 48, '#fff');
-  txt(newBest ? '🏆 NOVÝ REKORD! 🏆' : 'Rekord: ' + fmt(best), W / 2, 305, 24, '#fc6');
-  const used = ITEMS_DEF.map((it, i) => it.icon + ' ' + (it.uses - items[i].uses)).join('    ');
-  txt('Zjedené a vypité: ' + used, W / 2, 350, 18, '#fff', 'center', null);
-  txt(passedCount ? 'Predbehli ťa: ' + passedCount + '× (René a Bechar ťa pozdravujú)' : 'Nikto ťa nepredbehol! 💪', W / 2, 380, 18, passedCount ? '#fbf' : '#6f6', 'center', null);
-  if (canRestart() && t % 1 < 0.7) txt(TOUCH ? 'Ťukni = bežať znova' : 'MEDZERNÍK = bežať znova', W / 2, 420, 26, '#6f6');
+  txt('🏔️ SI HORE V LIMITE! 🏔️', W / 2, 140, 50, '#ffd23f', 'center', '#3a2210');
+  txt('Chata pod Kľačianskou Magurou, 1142 m n. m.', W / 2, 180, 20, '#fff');
+  txt('Čas: ' + fmt(timeMs), W / 2, 245, 48, '#fff');
+  txt('limit ' + fmtShort(LIMIT) + ' – rezerva ' + fmt(LIMIT - timeMs), W / 2, 275, 18, '#6f6', 'center', null);
+  txt(newBest ? '🏆 NOVÝ REKORD! 🏆' : 'Rekord: ' + fmt(best), W / 2, 310, 24, '#fc6');
+  runStats(350);
+  txt('Chatár ti otvára dvere... 🚪🍻', W / 2, 425, 20, '#fda');
+  blink(goKey + ' = 2. level: Pijatika na chate');
+}
+
+// nestihol – voľba
+function drawFail() {
+  overlay(0.6);
+  txt('⏰ NESTIHOL SI TO! ⏰', W / 2, 130, 50, '#f66', 'center', '#3a2210');
+  txt('Čas ' + fmt(timeMs) + '  ·  limit ' + fmtShort(LIMIT) + '  ·  o ' + fmt(timeMs - LIMIT) + ' neskoro', W / 2, 175, 20, '#fff');
+  runStats(215);
+  txt('Chata je zavretá. Chatár cez okno kričí:', W / 2, 295, 20, '#fda', 'center', null);
+  txt('„Pustím ťa dnu, len keď na mieste vypiješ ' + POLDECI + ' poldece!“', W / 2, 325, 22, '#ffd23f');
+  for (const [b, label, sub, col] of [[BTN_END, '🚪 Skončiť', TOUCH ? 'ťukni sem' : 'kláves 1', '#b55'], [BTN_DRINK, '🥃 Vypiť ' + POLDECI + ' poldece', TOUCH ? 'ťukni sem' : 'kláves 2', '#4a8a3a']]) {
+    ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 14); ctx.fill(); ctx.stroke();
+    txt(label, b.x + b.w / 2, b.y + 34, 22, '#fff');
+    txt(sub, b.x + b.w / 2, b.y + 58, 13, '#eee', 'center', null);
+  }
+}
+
+// pitie poldecí
+function drawDrink() {
+  overlay(0.65);
+  txt('🥃 NA EX! 🥃', W / 2, 120, 54, '#ffd23f', 'center', '#3a2210');
+  txt('Chatár naleje, ty piješ. Každé ' + (TOUCH ? 'ťuknutie' : 'stlačenie MEDZERNÍKA') + ' = jedno poldeci.', W / 2, 160, 18, '#fff', 'center', null);
+  const wob = drunk * 0.03;
+  for (let i = 0; i < POLDECI; i++) {
+    const x = W / 2 - (POLDECI - 1) * 70 + i * 140, y = 300 + Math.sin(t * 3 + i) * drunk * 3;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.sin(t * 2 + i) * wob);
+    // pohárik
+    ctx.fillStyle = 'rgba(220,240,255,0.35)'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-28, -50); ctx.lineTo(28, -50); ctx.lineTo(20, 40); ctx.lineTo(-20, 40); ctx.closePath(); ctx.fill(); ctx.stroke();
+    if (i >= drunk) { ctx.fillStyle = 'rgba(255,240,200,0.9)'; ctx.beginPath(); ctx.moveTo(-25, -30); ctx.lineTo(25, -30); ctx.lineTo(20, 38); ctx.lineTo(-20, 38); ctx.closePath(); ctx.fill(); }
+    else txt('✓', 0, 10, 34, '#6f6');
+    ctx.restore();
+    txt('0,05 l', x, 370, 14, '#ccc', 'center', null);
+  }
+  txt('Vypité: ' + drunk + ' / ' + POLDECI, W / 2, 420, 26, drunk === POLDECI ? '#6f6' : '#fff');
+  if (drunk < POLDECI && t % 1 < 0.7) txt(TOUCH ? 'Ťukni = na ex!' : 'MEDZERNÍK = na ex!', W / 2, 470, 26, '#6f6');
+}
+
+// 2. level – zatiaľ len brána, podmienky príde doplniť
+function drawLevel2() {
+  overlay(0.7);
+  txt('🍻 2. LEVEL 🍻', W / 2, 130, 56, '#ffd23f', 'center', '#3a2210');
+  txt('Pijatika na chate', W / 2, 180, 30, '#fff');
+  txt(unlockedBy === 'cas' ? 'Dnu si sa dostal poctivo – stihol si limit ' + fmtShort(LIMIT) + '.' : 'Dnu si sa dostal so ' + drunk + ' poldecami v sebe. 🥃', W / 2, 230, 20, '#fda', 'center', null);
+  txt('Sedneš si za stôl a čakajú ťa 3 kolá rozhodovania.', W / 2, 285, 20, '#fff', 'center', null);
+  txt('Sleduj ⚡ energiu, 🤢 žalúdok a 🌅 rannú energiu (tá sa ráta do 3. levelu).', W / 2, 315, 18, '#cfe', 'center', null);
+  txt('Keď žalúdok spadne na nulu… radšej nehovoriť. 🤮', W / 2, 345, 18, '#f9a', 'center', null);
+  txt('Štart: ⚡ ' + Math.round(energy) + '   🤢 ' + startStomach() + ' %' + (unlockedBy === 'poldece' ? ' (−30 % za poldece)' : '') + '   🌅 100 %', W / 2, 395, 22, '#ffd23f');
+  blink(goKey + ' = vojsť do chaty');
+}
+
+// ================== 2. LEVEL: PIJATIKA NA CHATE ==================
+// Hodnoty: e = energia (body), m = ranná energia v % (pre level 3), z = žalúdok v %.
+// „flat“ = bez zmeny. Percentá sa pripočítavajú/odpočítavajú, ranná energia a žalúdok sú v rozsahu 0–100 %.
+const ROUNDS = [
+  { who: 'rene', name: 'Chatarik René', q: 'Čo si dáš do paroma?', n: 4, opts: [
+    { name: '4 pivá',     icon: '🍺', e: 20,  m: -20,  z: -10 },
+    { name: '4 frťany',   icon: '🥃', e: 120, m: -100, z: -50 },
+    { name: '4 polievky', icon: '🍲', e: 40,  m: 40,   z: 0 },
+    { name: '4 halušky',  icon: '🍝', e: 20,  m: 40,   z: 0 } ] },
+  { who: 'bechar', name: 'Bechar', q: 'Uderíme???', n: 1, opts: [
+    { name: 'Domácu',     icon: '🍶', e: 120, m: -100, z: -30 },
+    { name: 'Pivko',      icon: '🍺', e: 120, m: -100, z: -30 },
+    { name: 'Borovičku',  icon: '🌲', e: 120, m: -100, z: -30 },
+    { name: 'Nechcem',    icon: '🙅', e: 0,   m: 40,   z: 0 } ] },
+  { who: 'turistka', name: 'Sexi turistka', q: 'Uderíme?????', n: 1, opts: [
+    { name: 'Domácu',     icon: '🍶', e: 120, m: -100, z: -30 },
+    { name: 'Pivko',      icon: '🍺', e: 120, m: -100, z: -30 },
+    { name: 'Duňaka',     icon: '🚬', e: 120, m: -100, z: -30 },
+    { name: 'Nechcem',    icon: '🙅', e: 0,   m: 40,   z: 0 } ] },
+];
+const L2KEYS = ['KeyA', 'KeyS', 'KeyD', 'KeyF'], L2LET = ['A', 'S', 'D', 'F'];
+let l2 = null;
+const startStomach = () => unlockedBy === 'poldece' ? 70 : 100; // 4 poldece z 1. levelu = −30 % žalúdok
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const easeOut = k => 1 - Math.pow(1 - clamp(k, 0, 1), 3);
+sfx.blee = () => { beep(260, 0.5, 'sawtooth', 0.1, -180); beep(180, 0.7, 'sawtooth', 0.08, -120, 0.45); };
+sfx.knock = () => { beep(160, 0.06, 'square', 0.08); beep(160, 0.06, 'square', 0.08, 0, 0.15); };
+
+function startL2() {
+  l2 = { round: 0, phase: 'enter', pt: 0, e: Math.round(energy), m: 100, z: startStomach(), table: [], picks: [], shouted: false, fail: false };
+  setScreen('l2'); sfx.knock();
+}
+
+function l2Card(i) { const w = 212, h = 112, gap = 12, x0 = (W - (4 * w + 3 * gap)) / 2; return { x: x0 + i * (w + gap), y: H - h - 14, w, h }; }
+
+function l2Input(code, x, y) {
+  if (state !== 'l2' || l2.phase !== 'ask' || l2.pt < 0.25) return;
+  let i = L2KEYS.indexOf(code);
+  if (code === 'tap') for (let k = 0; k < 4; k++) if (inBtn(l2Card(k), x, y)) i = k;
+  if (i < 0) return;
+  const R = ROUNDS[l2.round], o = R.opts[i];
+  l2.e = Math.max(0, l2.e + o.e); l2.m = clamp(l2.m + o.m, 0, 100); l2.z = clamp(l2.z + o.z, 0, 100);
+  l2.picks.push(o);
+  if (o.name !== 'Nechcem') for (let k = 0; k < R.n; k++) l2.table.push(o.icon);
+  const sg = v => (v > 0 ? '+' : '−') + Math.abs(v);
+  addFloat(o.icon + ' ' + o.name + (o.e ? '  ' + sg(o.e) + ' ⚡' : '') + (o.z ? '  ' + sg(o.z) + ' % 🤢' : '') + (o.m ? '  ' + sg(o.m) + ' % 🌅' : ''), o.z < 0 ? '#fb8' : '#bfb');
+  o.name === 'Nechcem' ? beep(500, 0.12, 'triangle', 0.08, -150) : sfx.gulp();
+  l2.phase = 'consume'; l2.pt = 0; l2.last = o;
+}
+
+function updateL2(dt) {
+  if (!l2 || (state !== 'l2' && state !== 'l2end')) return;
+  l2.pt += dt;
+  if (state !== 'l2') return;
+  if (l2.phase === 'enter' && l2.pt > 1.3) { l2.phase = 'ask'; l2.pt = 0; }
+  else if (l2.phase === 'consume' && l2.pt > 1.9) {
+    if (l2.z <= 0) { l2.phase = 'vomit'; l2.pt = 0; }
+    else if (l2.round < ROUNDS.length - 1) { l2.round++; l2.phase = 'enter'; l2.pt = 0; sfx.knock(); }
+    else { l2.fail = false; setScreen('l2end'); sfx.win(); }
+  } else if (l2.phase === 'vomit') {
+    if (!l2.shouted && l2.pt > 1.5) { l2.shouted = true; sfx.blee(); }
+    if (l2.pt > 5.5) { l2.fail = true; setScreen('l2end'); }
+  }
+}
+
+// ---------- kreslenie: koliba ----------
+function drawKoliba() {
+  // zrubové steny
+  const wallBottom = H * 0.72;
+  for (let y = 0, i = 0; y < wallBottom; y += 34, i++) {
+    const g = ctx.createLinearGradient(0, y, 0, y + 34);
+    const base = i % 2 ? '#8a5a2e' : '#7a4e27';
+    g.addColorStop(0, '#a8743f'); g.addColorStop(0.35, base); g.addColorStop(1, '#4e2f14');
+    ctx.fillStyle = g; ctx.fillRect(0, y, W, 34);
+    ctx.fillStyle = 'rgba(60,35,15,0.35)'; // letokruhy na koncoch zrubov
+    ctx.beginPath(); ctx.arc(10, y + 17, 15, 0, 7); ctx.arc(W - 10, y + 17, 15, 0, 7); ctx.fill();
+  }
+  // podlaha
+  ctx.fillStyle = '#6b4423'; ctx.fillRect(0, wallBottom, W, H - wallBottom);
+  ctx.strokeStyle = '#4e2f14'; ctx.lineWidth = 2;
+  for (let x = -200; x < W + 200; x += 70) { ctx.beginPath(); ctx.moveTo(W / 2 + (x - W / 2) * 0.6, wallBottom); ctx.lineTo(x, H); ctx.stroke(); }
+  // okno s výhľadom na hory
+  const wx0 = W / 2 + 80, wy0 = 70, ww = 200, wh = 130;
+  const sky = ctx.createLinearGradient(0, wy0, 0, wy0 + wh); sky.addColorStop(0, '#f59e5b'); sky.addColorStop(1, '#ffd9a0');
+  ctx.fillStyle = sky; ctx.fillRect(wx0, wy0, ww, wh);
+  ctx.fillStyle = '#5f7a9a'; ctx.beginPath(); ctx.moveTo(wx0, wy0 + 100); ctx.lineTo(wx0 + 60, wy0 + 45); ctx.lineTo(wx0 + 110, wy0 + 85); ctx.lineTo(wx0 + 160, wy0 + 35); ctx.lineTo(wx0 + ww, wy0 + 80); ctx.lineTo(wx0 + ww, wy0 + wh); ctx.lineTo(wx0, wy0 + wh); ctx.fill();
+  ctx.fillStyle = '#2d5a34'; ctx.fillRect(wx0, wy0 + 110, ww, 20);
+  ctx.strokeStyle = '#3a2210'; ctx.lineWidth = 10; ctx.strokeRect(wx0, wy0, ww, wh);
+  ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(wx0 + ww / 2, wy0); ctx.lineTo(wx0 + ww / 2, wy0 + wh); ctx.moveTo(wx0, wy0 + wh / 2); ctx.lineTo(wx0 + ww, wy0 + wh / 2); ctx.stroke();
+  // ľudový vzor – vyrezávaná lišta
+  ctx.fillStyle = '#c0392b';
+  for (let x = 20; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 20); ctx.lineTo(x + 10, 8); ctx.lineTo(x + 20, 20); ctx.lineTo(x + 10, 32); ctx.fill(); }
+  // dvere vľavo
+  ctx.fillStyle = '#3a2210'; ctx.fillRect(40, 150, 120, wallBottom - 150);
+  ctx.fillStyle = '#5e3a17'; ctx.fillRect(50, 160, 100, wallBottom - 160);
+  ctx.strokeStyle = '#3a2210'; ctx.lineWidth = 3; for (let y = 200; y < wallBottom; y += 60) { ctx.beginPath(); ctx.moveTo(50, y); ctx.lineTo(150, y - 30); ctx.stroke(); }
+  ctx.fillStyle = '#d4a017'; ctx.beginPath(); ctx.arc(138, 290, 5, 0, 7); ctx.fill();
+  // polica s krčahmi a parohy
+  ctx.fillStyle = '#4e2f14'; ctx.fillRect(220, 150, 170, 10);
+  ctx.font = '26px serif'; ctx.textAlign = 'center'; ['🫙', '🍶', '🧀', '🫙'].forEach((s, i) => ctx.fillText(s, 240 + i * 42, 146));
+  ctx.strokeStyle = '#e8dcc0'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  const ax = W / 2 - 20, ay = 92;
+  ctx.fillStyle = '#5e3a17'; ctx.beginPath(); ctx.ellipse(ax, ay + 10, 22, 14, 0, 0, 7); ctx.fill();
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(ax + s * 8, ay); ctx.quadraticCurveTo(ax + s * 40, ay - 20, ax + s * 46, ay - 54); ctx.moveTo(ax + s * 30, ay - 22); ctx.lineTo(ax + s * 18, ay - 44); ctx.moveTo(ax + s * 40, ay - 36); ctx.lineTo(ax + s * 58, ay - 46); ctx.stroke(); }
+  // lampa
+  ctx.strokeStyle = '#222'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(W / 2 - 60, 0); ctx.lineTo(W / 2 - 60, 190); ctx.stroke();
+  const glow = ctx.createRadialGradient(W / 2 - 60, 205, 5, W / 2 - 60, 205, 260);
+  glow.addColorStop(0, 'rgba(255,220,140,0.55)'); glow.addColorStop(1, 'rgba(255,220,140,0)');
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#3a2210'; ctx.beginPath(); ctx.moveTo(W / 2 - 85, 210); ctx.lineTo(W / 2 - 35, 210); ctx.lineTo(W / 2 - 48, 188); ctx.lineTo(W / 2 - 72, 188); ctx.fill();
+  ctx.fillStyle = '#ffe08a'; ctx.beginPath(); ctx.arc(W / 2 - 60, 212, 7, 0, 7); ctx.fill();
+}
+
+function drawTable() {
+  const tx = W / 2 - 230, tw = 380, ty = 390;
+  ctx.fillStyle = '#5e3a17'; ctx.fillRect(tx + 20, ty + 20, 16, 90); ctx.fillRect(tx + tw - 36, ty + 20, 16, 90);
+  ctx.fillStyle = '#8b5a2b'; ctx.fillRect(tx, ty, tw, 24);
+  // ľudový obrus
+  ctx.fillStyle = '#f5f0e6'; ctx.fillRect(tx + 30, ty - 2, tw - 60, 30);
+  ctx.fillStyle = '#c0392b'; for (let x = tx + 34; x < tx + tw - 34; x += 16) { ctx.fillRect(x, ty + 2, 8, 4); ctx.fillRect(x + 4, ty + 20, 8, 4); }
+  ctx.fillStyle = '#3a2210'; ctx.fillRect(tx, ty + 24, tw, 4);
+  // veci na stole
+  ctx.font = '30px serif'; ctx.textAlign = 'center';
+  l2.table.forEach((s, i) => ctx.fillText(s, tx + 60 + (i % 9) * 32, ty - 4 - Math.floor(i / 9) * 30));
+}
+
+function drawSeated(x, y) {
+  const drinking = l2.phase === 'consume' && l2.pt < 1.3 && l2.last && l2.last.name !== 'Nechcem';
+  const tilt = drinking ? -0.35 : 0;
+  // ruksak opretý o lavicu
+  ctx.fillStyle = '#e06a1a'; ctx.strokeStyle = '#8a3a0a'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(x - 90, y - 10, 36, 50, 6); ctx.fill(); ctx.stroke();
+  // trup
+  ctx.fillStyle = '#d93a3a'; ctx.beginPath(); ctx.roundRect(x - 26, y - 70, 52, 80, 14); ctx.fill();
+  // hlava
+  ctx.save(); ctx.translate(x, y - 88); ctx.rotate(tilt);
+  ctx.fillStyle = '#f0c090'; ctx.beginPath(); ctx.arc(0, 0, 20, 0, 7); ctx.fill();
+  ctx.fillStyle = '#2a6ad9'; ctx.beginPath(); ctx.arc(0, -4, 20, Math.PI, 0); ctx.fill(); ctx.fillRect(0, -8, 28, 6);
+  ctx.fillStyle = '#000'; ctx.fillRect(8, -2, 4, 4);
+  const red = (100 - l2.z) / 100; // čím horší žalúdok, tým zelenší
+  if (red > 0.3) { ctx.fillStyle = `rgba(120,200,80,${(red - 0.3) * 0.8})`; ctx.beginPath(); ctx.arc(0, 0, 20, 0, 7); ctx.fill(); }
+  ctx.restore();
+  // ruky
+  ctx.strokeStyle = '#f0c090'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x - 20, y - 55); ctx.lineTo(x - 40, y - 5); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x + 20, y - 55);
+  if (drinking) { ctx.lineTo(x + 34, y - 74); ctx.stroke(); ctx.font = '30px serif'; ctx.textAlign = 'center'; ctx.fillText(l2.last.icon, x + 34, y - 78); }
+  else { ctx.lineTo(x + 46, y - 5); ctx.stroke(); }
+}
+
+// postavy návštevníkov – kreslené väčšie, stojace
+function drawVisitor(who, x, y, walking) {
+  const ph = walking ? t * 9 : 0, sw = Math.sin(ph);
+  ctx.save(); ctx.translate(x, y); ctx.scale(1.5, 1.5); ctx.lineCap = 'round';
+  const legs = (col, w, bare) => {
+    for (const s of [1, -1]) {
+      const a = sw * s * 0.5, fx = Math.sin(a) * 16;
+      if (bare) { ctx.strokeStyle = '#f0c090'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(fx * 0.5, -16); ctx.lineTo(fx, 0); ctx.stroke(); }
+      ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(0, -34); ctx.lineTo(fx * 0.5, bare ? -12 : -16); if (!bare) ctx.lineTo(fx, 0); ctx.stroke();
+      ctx.fillStyle = '#3a2a1a'; ctx.fillRect(fx - 5, -4, 13, 6);
+    }
+  };
+  const arms = (col) => { ctx.strokeStyle = col; ctx.lineWidth = 5; for (const s of [1, -1]) { ctx.beginPath(); ctx.moveTo(0, -60); ctx.lineTo(-sw * s * 10 - 4, -36); ctx.stroke(); } };
+  if (who === 'rene') {
+    legs('#111', 6, true);                                    // 3/4 legíny
+    ctx.strokeStyle = '#ffcc00'; ctx.lineWidth = 12; ctx.beginPath(); ctx.moveTo(0, -34); ctx.lineTo(0, -64); ctx.stroke();
+    arms('#f0c090');
+    ctx.fillStyle = '#f0c090'; ctx.beginPath(); ctx.arc(0, -76, 10, 0, 7); ctx.fill();
+    ctx.fillStyle = '#d33'; ctx.fillRect(-10, -83, 20, 4);
+  } else if (who === 'bechar') {
+    legs('#556', 8, false);
+    ctx.fillStyle = '#c0392b'; ctx.beginPath(); ctx.ellipse(0, -48, 17, 20, 0, 0, 7); ctx.fill(); // brucho
+    arms('#f0c090');
+    ctx.fillStyle = '#f0c090'; ctx.beginPath(); ctx.arc(0, -78, 11, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); ctx.arc(-3, -85, 3, 0, 7); ctx.fill(); // lesklá pleš
+    ctx.font = '14px serif'; ctx.textAlign = 'center'; ctx.fillText('🍺', 13, -40);
+  } else {
+    // turistka: dlhé vlasy v cope, ružový top, krátke turistické kraťasy, okuliare vo vlasoch
+    legs('#f0c090', 5, false);
+    ctx.fillStyle = '#c2a66b'; ctx.fillRect(-9, -40, 18, 10);                                         // kraťasy
+    ctx.fillStyle = '#ff5fa2'; ctx.beginPath(); ctx.roundRect(-9, -64, 18, 26, 6); ctx.fill();       // top
+    arms('#f0c090');
+    ctx.fillStyle = '#6b3b1f'; ctx.beginPath(); ctx.ellipse(-8, -70, 5, 14, 0.3, 0, 7); ctx.fill();   // cop
+    ctx.fillStyle = '#f0c090'; ctx.beginPath(); ctx.arc(0, -77, 10, 0, 7); ctx.fill();
+    ctx.fillStyle = '#6b3b1f'; ctx.beginPath(); ctx.arc(0, -80, 10, Math.PI * 1.05, Math.PI * 1.95); ctx.fill();
+    ctx.fillStyle = '#222'; ctx.fillRect(-7, -88, 14, 3);                                              // okuliare vo vlasoch
+    ctx.fillStyle = '#d22'; ctx.fillRect(2, -72, 5, 2);                                                // rúž
+  }
+  ctx.fillStyle = '#000'; ctx.fillRect(4, -79, 2, 2);
+  ctx.restore();
+}
+
+function drawL2Hud() {
+  ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.beginPath(); ctx.roundRect(12, 40, W - 24, 58, 10); ctx.fill();
+  const bars = [
+    ['⚡ Energia', Math.min(1, l2.e / 400), l2.e + '', '#e5b62b'],
+    ['🤢 Žalúdok', l2.z / 100, l2.z + ' %', l2.z > 50 ? '#4caf50' : l2.z > 20 ? '#e5b62b' : '#e5462b'],
+    ['🌅 Ranná energia (level 3)', l2.m / 100, l2.m + ' %', '#5ab0e6'],
+  ];
+  bars.forEach(([label, k, val, col], i) => {
+    const x = 26 + i * 310, y = 58;
+    txt(label, x, y, 13, '#fff', 'left', null);
+    txt(val, x + 290, y, 14, '#fff', 'right', null);
+    ctx.fillStyle = '#222'; ctx.fillRect(x, y + 8, 290, 14);
+    ctx.fillStyle = col; ctx.fillRect(x, y + 8, 290 * clamp(k, 0, 1), 14);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(x, y + 8, 290, 14);
+  });
+  txt('KOLO ' + (l2.round + 1) + ' / ' + ROUNDS.length, W - 20, 128, 18, '#ffd23f', 'right');
+}
+
+function drawL2Cards() {
+  const R = ROUNDS[l2.round], sg = v => (v > 0 ? '+' : '−') + Math.abs(v);
+  R.opts.forEach((o, i) => {
+    const b = l2Card(i), pop = easeOut(l2.pt * 3 - i * 0.15);
+    ctx.save(); ctx.globalAlpha = pop; ctx.translate(0, (1 - pop) * 40);
+    ctx.fillStyle = 'rgba(243,230,200,0.97)'; ctx.strokeStyle = '#3a2210'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 12); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#3a2210'; ctx.beginPath(); ctx.roundRect(b.x + 6, b.y + 6, 24, 24, 5); ctx.fill();
+    txt(L2LET[i], b.x + 18, b.y + 24, 16, '#fff', 'center', null);
+    ctx.font = '30px serif'; ctx.textAlign = 'center'; ctx.fillText(o.icon, b.x + 50, b.y + 52);
+    txt(o.name, b.x + 76, b.y + 44, 18, '#3a2210', 'left', null);
+    txt(o.e ? sg(o.e) + ' ⚡ energia' : '⚡ energia bez zmeny', b.x + 12, b.y + 74, 13, o.e ? '#2a6a2a' : '#666', 'left', null);
+    txt(sg(o.m) + ' % 🌅 ranná energia', b.x + 12, b.y + 90, 13, o.m > 0 ? '#2a6a2a' : '#a33', 'left', null);
+    txt(o.z ? sg(o.z) + ' % 🤢 žalúdok' : '🤢 žalúdok bez zmeny', b.x + 12, b.y + 106, 13, o.z ? '#a33' : '#666', 'left', null);
+    ctx.restore();
+  });
+}
+
+function drawL2Interior() {
+  drawKoliba();
+  const R = ROUNDS[l2.round];
+  const vx = l2.phase === 'enter' ? lerp(100, W / 2 + 250, easeOut(l2.pt / 1.3)) : W / 2 + 250;
+  drawVisitor(R.who, vx, 450, l2.phase === 'enter');
+  drawSeated(W / 2 - 60, 400);
+  drawTable();
+  // lavica
+  ctx.fillStyle = '#6b4226'; ctx.fillRect(W / 2 - 200, 455, 300, 14);
+  drawL2Hud();
+  txt('🍻 2. LEVEL – Pijatika na chate', 20, 128, 18, '#ffd23f', 'left');
+  if (l2.phase !== 'enter') {
+    txt(R.name, vx, 300, 14, '#fff');
+    if (l2.phase === 'ask') bubble(vx - 20, 276, R.q);
+  }
+  if (l2.phase === 'ask') {
+    drawL2Cards();
+    if (t % 1 < 0.7) txt(TOUCH ? 'Ťukni na jednu možnosť' : 'Vyber klávesom A / S / D / F', W / 2, H - 140, 18, '#fff');
+  }
+}
+
+// ---------- kreslenie: vracanie pred chatou ----------
+function drawVomit() {
+  const cd = 4235;
+  camX = wx(cd) - W * 0.42; camY = wy(cd) - H * 0.66;
+  drawSky();
+  for (const o of back) drawObj(o);
+  drawGround();
+  // večer
+  ctx.fillStyle = 'rgba(15,15,50,0.5)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#fff'; for (let i = 0; i < 40; i++) ctx.fillRect((i * 97) % W, (i * 53) % (H * 0.4), 2, 2);
+  const [cx] = sxy(cd);
+  const k = easeOut(l2.pt / 1.3), x = cx + k * 130, dd = (x + camX) / SX, y = wy(dd) - camY;
+  const bend = clamp((l2.pt - 1.2) / 0.4, 0, 1);
+  ctx.save(); ctx.translate(x, y); ctx.scale(1.6, 1.6); ctx.translate(-x, -y); // postava a zvratky väčšie
+  // postava
+  ctx.save(); ctx.translate(x, y); ctx.lineCap = 'round';
+  const sw = l2.pt < 1.3 ? Math.sin(l2.pt * 12) : 0;
+  for (const s of [1, -1]) { ctx.strokeStyle = '#2b3e6b'; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(0, -32); ctx.lineTo(sw * s * 10 + s * 5, 0); ctx.stroke(); }
+  ctx.translate(0, -32); ctx.rotate(bend * 1.25 + Math.sin(t * 5) * 0.08);
+  ctx.fillStyle = '#e06a1a'; ctx.fillRect(-16, -28, 12, 24);
+  ctx.strokeStyle = '#d93a3a'; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -30); ctx.stroke();
+  ctx.strokeStyle = '#f0c090'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(0, -26); ctx.lineTo(10, -8); ctx.stroke(); // ruka na bruchu
+  ctx.fillStyle = '#b5d98a'; ctx.beginPath(); ctx.arc(0, -40, 9, 0, 7); ctx.fill();                              // zelená tvár
+  ctx.fillStyle = '#2a6ad9'; ctx.beginPath(); ctx.arc(0, -42, 9, Math.PI, 0); ctx.fill();
+  ctx.restore();
+  // ústa sú po otočení vpredu-dole
+  const mx = x + Math.sin(bend * 1.25) * 72 * 0.55, my = y - 32 - Math.cos(bend * 1.25) * 40;
+  if (bend >= 1 && l2.pt < 4.8) {
+    ctx.strokeStyle = '#8bc34a'; ctx.lineWidth = 7 + Math.sin(t * 20) * 2;
+    ctx.beginPath(); ctx.moveTo(mx, my); ctx.quadraticCurveTo(mx + 30, my + 5, mx + 34, y); ctx.stroke();
+    ctx.fillStyle = '#9ccc65';
+    for (let i = 0; i < 8; i++) { const a = (t * 7 + i) % 1; ctx.beginPath(); ctx.arc(mx + 34 + (i - 4) * 6 * a, y - 10 * Math.sin(a * Math.PI), 3, 0, 7); ctx.fill(); }
+  }
+  if (l2.pt > 1.6) { ctx.fillStyle = '#7cb342'; ctx.beginPath(); ctx.ellipse(mx + 36, y + 2, Math.min(30, (l2.pt - 1.6) * 14), 6, 0, 0, 7); ctx.fill(); }
+  ctx.restore();
+  if (l2.pt > 1.5) {
+    const s = 1 + Math.sin(t * 14) * 0.04;
+    ctx.save(); ctx.translate(x - 40, y - 140); ctx.scale(s, s);
+    ctx.font = 'bold 24px "Trebuchet MS"'; const w = ctx.measureText('JA SOM KOKOTKO!').width + 30;
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#c00'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.roundRect(-w / 2, -40, w, 44, 12); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(10, 4); ctx.lineTo(30, 26); ctx.lineTo(26, 4); ctx.fill();
+    txt('JA SOM KOKOTKO!', 0, -10, 24, '#c00', 'center', null);
+    ctx.restore();
+  }
+  txt('🤢 Žalúdok: 0 %', W / 2, 40, 24, '#f88');
+}
+
+function drawL2End() {
+  if (l2.fail) drawVomit(); else drawL2Interior();
+  overlay(0.8);
+  if (l2.fail) {
+    txt('🤮 KONIEC VEČERA 🤮', W / 2, 150, 54, '#9ccc65', 'center', '#3a2210');
+    txt('Žalúdok to nevydržal. Zvyšok noci strávil turista pred chatou.', W / 2, 195, 19, '#fff', 'center', null);
+  } else {
+    txt('🍻 PREŽIL SI PIJATIKU! 🍻', W / 2, 150, 50, '#ffd23f', 'center', '#3a2210');
+    txt('Ideš spať do podkrovia chaty. Ráno ťa čaká 3. level.', W / 2, 195, 19, '#fff', 'center', null);
+  }
+  txt('Tvoje voľby: ' + l2.picks.map(o => o.icon + ' ' + o.name).join('  ·  '), W / 2, 250, 18, '#fda', 'center', null);
+  txt('⚡ Energia ' + l2.e + '     🤢 Žalúdok ' + l2.z + ' %     🌅 Ranná energia ' + l2.m + ' %', W / 2, 300, 22, '#fff');
+  if (!l2.fail) txt('S rannou energiou ' + l2.m + ' % vyrazíš do 3. levelu (pripravujeme).', W / 2, 345, 18, '#cfe', 'center', null);
+  blink(goKey + ' = znova od začiatku');
+}
+
+// vzdal to
+function drawEnd() {
+  overlay(0.7);
+  txt('KONIEC HRY', W / 2, 160, 60, '#f66', 'center', '#3a2210');
+  txt('Zostal si pred zavretou chatou. Bechar ti cez okno máva s pivom. 🍺', W / 2, 215, 20, '#fff', 'center', null);
+  txt('Čas: ' + fmt(timeMs) + '  ·  limit ' + fmtShort(LIMIT), W / 2, 270, 24, '#fff');
+  runStats(320);
+  blink(goKey + ' = skúsiť znova');
 }
 
 function draw() {
+  if (state === 'l2') {
+    if (l2.phase === 'vomit') drawVomit(); else drawL2Interior();
+    floaters.forEach((f, i) => { ctx.globalAlpha = Math.min(1, f.life); txt(f.text, W / 2, 180 + i * 30 - (1.6 - f.life) * 20, 22, f.color); ctx.globalAlpha = 1; });
+    if (TOUCH) drawTouchControls();
+    return;
+  }
+  if (state === 'l2end') { drawL2End(); return; }
   drawSky();
   for (const o of back) drawObj(o);
   drawGround();
@@ -773,6 +1201,13 @@ function draw() {
   drawHUD();
   if (state === 'count') { overlay(0.25); txt(Math.ceil(countdown) > 0 ? String(Math.ceil(countdown)) : '', W / 2, H / 2, 120, '#ffd23f'); }
   if (state === 'finish') drawFinish();
+  if (state === 'fail') drawFail();
+  if (state === 'drink') drawDrink();
+  if (state === 'level2') drawLevel2();
+  if (state === 'end') drawEnd();
+  if (state === 'drink' || state === 'level2') { // plávajúce texty aj nad obrazovkou pitia
+    floaters.forEach((f, i) => { ctx.globalAlpha = Math.min(1, f.life); txt(f.text, W / 2, 220 + i * 32 - (1.6 - f.life) * 20, 26, f.color); ctx.globalAlpha = 1; });
+  }
 }
 
 function loop(now) {
