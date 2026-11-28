@@ -11,16 +11,12 @@
                -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
   canvas { display: block; border: 4px solid #4a3a20; border-radius: 8px; box-shadow: 0 0 40px #000; touch-action: none; }
   #hint { color: #9aa889; text-align: center; margin-top: 8px; font-size: 13px; }
-  #rotate { display: none; position: fixed; inset: 0; background: #14210f; color: #ffd23f; z-index: 10;
-            flex-direction: column; align-items: center; justify-content: center; text-align: center; font-size: 22px; font-weight: bold; padding: 24px; }
-  #rotate span { font-size: 64px; display: block; margin-bottom: 16px; animation: tilt 1.6s ease-in-out infinite; }
-  @keyframes tilt { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
-  @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
   @media (pointer: coarse) { #hint { display: none; } canvas { border-width: 0; border-radius: 0; } }
+  /* telefón na výšku (aj so zámkom otáčania): hru otočíme bokom */
+  canvas.portrait { position: fixed; transform-origin: center center; transform: rotate(90deg); }
 </style>
 </head>
 <body>
-<div id="rotate"><span>📱</span>Otoč telefón na šírku<br><small style="color:#cfe;font-size:15px">Magura sa hrá na ležato</small></div>
 <div>
   <canvas id="c" width="960" height="600"></canvas>
   <div id="hint">MEDZERNÍK = krok (ťukaj rýchlo!) · A S D F G = ruksak · R = reštart · M = zvuk · alebo klikaj myšou</div>
@@ -195,8 +191,10 @@ function goFullscreen() {
 
 cv.addEventListener('pointerdown', e => {
   e.preventDefault();
-  const r = cv.getBoundingClientRect(), b = cv.clientLeft;
-  const x = (e.clientX - r.left - b) * W / cv.clientWidth, y = (e.clientY - r.top - b) * H / cv.clientHeight;
+  const r = cv.getBoundingClientRect(), s = cv.clientWidth / W;
+  const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+  // pri otočení o 90° sa os x hry kreslí zhora nadol a os y sprava doľava
+  const x = W / 2 + (portrait ? dy : dx) / s, y = H / 2 + (portrait ? -dx : dy) / s;
   if (Math.hypot(x - MUTE_BTN.x, y - MUTE_BTN.y) < MUTE_BTN.r + 6 && TOUCH && state !== 'title') { muted = !muted; return; }
   if (state === 'title' || state === 'finish') { if (canRestart()) { goFullscreen(); startCountdown(); } return; }
   if (state !== 'play') return;
@@ -206,12 +204,26 @@ cv.addEventListener('pointerdown', e => {
 ['touchstart', 'touchmove', 'gesturestart', 'dblclick', 'contextmenu'].forEach(ev => cv.addEventListener(ev, e => e.preventDefault(), { passive: false }));
 
 // prispôsobenie veľkosti obrazovke
+let portrait = false;
 function fit() {
-  const extra = TOUCH ? 0 : 40;
-  const s = Math.min((innerWidth - (TOUCH ? 0 : 8)) / W, (innerHeight - extra) / H, TOUCH ? 10 : 1.4);
-  cv.style.width = Math.floor(W * s) + 'px'; cv.style.height = Math.floor(H * s) + 'px';
+  const vw = innerWidth, vh = innerHeight;
+  portrait = TOUCH && vh > vw;
+  cv.classList.toggle('portrait', portrait);
+  let s;
+  if (portrait) {
+    s = Math.min(vh / W, vw / H);
+    const cw = Math.floor(W * s), ch = Math.floor(H * s);
+    cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
+    cv.style.left = Math.round((vw - cw) / 2) + 'px'; cv.style.top = Math.round((vh - ch) / 2) + 'px';
+  } else {
+    const extra = TOUCH ? 0 : 40;
+    s = Math.min((vw - (TOUCH ? 0 : 8)) / W, (vh - extra) / H, TOUCH ? 10 : 1.4);
+    cv.style.width = Math.floor(W * s) + 'px'; cv.style.height = Math.floor(H * s) + 'px';
+    cv.style.left = cv.style.top = '';
+  }
 }
-addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 200)); fit();
+addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 300));
+window.visualViewport?.addEventListener('resize', fit); fit();
 
 function mult() { return effects.reduce((m, e) => m * e.mult, 1); }
 
