@@ -840,7 +840,7 @@ function drawFinish() {
   txt('Chatár ti otvára dvere... 🚪🍻 Alebo to otočíš a zbehneš dole?', W / 2, 384, 16, '#fda', 'center', null);
   if (canRestart()) drawButtons([
     { b: BTN_L, label: '🍻 Vojsť do chaty', sub: '2. level · ' + (TOUCH ? 'ťukni sem' : 'kláves 1 / medzerník'), col: '#4a8a3a' },
-    { b: BTN_R, label: '🏃 Zbehnúť dole', sub: 'spätný bypass · ' + keyHint(2), col: '#2a6a9a' }]);
+    { b: BTN_R, label: '🏃 Zbehnúť dole', sub: 'cesta dole · ' + keyHint(2), col: '#2a6a9a' }]);
 }
 
 // nestihol – voľba
@@ -854,7 +854,7 @@ function drawFail() {
   drawButtons([
     { b: BTN_END, label: '🚪 Skončiť', sub: keyHint(1), col: '#b55' },
     { b: BTN_DRINK, label: '🥃 ' + POLDECI + ' poldece', sub: 'vypiť a dnu · ' + keyHint(2), col: '#4a8a3a' },
-    { b: BTN_DOWN, label: '🏃 Zbehnúť dole', sub: 'spätný bypass · ' + keyHint(3), col: '#2a6a9a' }]);
+    { b: BTN_DOWN, label: '🏃 Zbehnúť dole', sub: 'cesta dole · ' + keyHint(3), col: '#2a6a9a' }]);
 }
 
 // pitie poldecí
@@ -1204,11 +1204,11 @@ function drawL2End() {
   if (l2.fail && !l2.slept) {
     if (canRestart()) drawButtons([
       { b: BTN_L, label: '😴 Ísť spať na chatu', sub: keyHint(1), col: '#6a4a8a' },
-      { b: BTN_R, label: '🏃 Zbehnúť dole', sub: 'spätný bypass · ' + keyHint(2), col: '#2a6a9a' }]);
+      { b: BTN_R, label: '🏃 Zbehnúť dole', sub: 'cesta dole · ' + keyHint(2), col: '#2a6a9a' }]);
   } else blink(goKey + ' = znova od začiatku');
 }
 
-// ================== SPÄTNÝ BYPASS: ZOSTUP Z CHATY S MEDVEĎOM ==================
+// ================== CESTA DOLE: ZOSTUP Z CHATY S MEDVEĎOM ==================
 // Ovládanie ako pri výstupe (ťukanie = krok, A = voda). Po 500 m sa zobudí medveď.
 // BEAR_V: pôvodne 66 (priemerný hráč bez vody dobehnutý na ~2,5 km), na žiadosť zrýchlené 2×.
 const BEAR_START = 500;
@@ -1410,7 +1410,7 @@ function drawDownHUD() {
 
 function drawDownIntro() {
   overlay(0.65);
-  txt('🏃 SPÄTNÝ BYPASS 🐻', W / 2, 120, 54, '#ffd23f', 'center', '#3a2210');
+  txt('🏃 CESTA DOLE 🐻', W / 2, 120, 54, '#ffd23f', 'center', '#3a2210');
   txt('Zostup z chaty do Turčianskych Kľačian · 4,3 km · ▼ 742 m', W / 2, 162, 18, '#cfe', 'center', null);
   if (dn.from === 'vomit') txt('Po pijatike a vracaní… držíme palce. 🤢', W / 2, 190, 17, '#9ccc65', 'center', null);
   const lines = [
