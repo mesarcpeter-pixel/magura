@@ -134,9 +134,8 @@ const ITEMS_DEF = [
 // ================== STAV ==================
 let state = 'title';
 let d, v, energy, phase, items, effects, timeMs, countdown, lastTap, camX, camY, floaters, critter, critterTimer, best, t = 0, newBest;
-// Obiehajúci turisti: ak je tvoje priemerné tempo (za posledných ~5 s, prepočítané na rovinu) nižšie ako SLOW_V,
-// raz za 15–25 s ťa predbehne Chatarik René alebo Bechar.
-const SLOW_V = 15; // ≈ 4,8 km/h na displeji
+// Obiehajúci turisti: počas výstupu ťa vždy, bez ohľadu na tempo, raz za 15–25 s predbehne Chatarik René alebo Bechar.
+const SLOW_V = 15; // (nepoužíva sa – obiehanie je teraz vždy zapnuté)
 const RUNNERS = {
   rene:   { name: 'Chatarik René', lines: ['Ahoj! Ja som tu dnes už druhýkrát!', 'Legíny 3/4 – to je rýchlosť!', 'Pridaj, nech ti nevychladne čaj!'] },
   bechar: { name: 'Bechar', lines: ['Hore ťa počkám pri pivku!', 'Nefuč tak, veď to je rovinka!', 'Kto sa ponáhľa, nemá kofolu!'] },
@@ -361,7 +360,7 @@ function update(dt) {
     // príliš pomalé tempo -> obiehanie
     avgV += (v * (1 + grade(d) * 2.5) - avgV) * Math.min(1, dt / 5); // tempo prepočítané na rovinu
     otCooldown -= dt;
-    if (!overtaker && avgV < SLOW_V && otCooldown <= 0 && d > 80 && d < TOTAL - 250) {
+    if (!overtaker && otCooldown <= 0 && d > 80 && d < TOTAL - 250) {
       const who = lastRunner === 'rene' ? 'bechar' : lastRunner === 'bechar' ? 'rene' : (Math.random() < 0.5 ? 'rene' : 'bechar');
       lastRunner = who;
       const L = RUNNERS[who].lines;
@@ -806,7 +805,7 @@ function drawTitle() {
               : [['MEDZERNÍK', 'krok – ťukaj čo najrýchlejšie (držanie nepomôže!)'],
                  ['A S D F G', 'jedlo a pitie z ruksaku']]),
     ['ENERGIA', 'krok unavuje, do kopca viac. Oddych a ruksak ju dopĺňajú.'],
-    ['POMALY?', 'keď sa vlečieš, predbehne ťa Chatarik René alebo Bechar!'],
+    ['PO CESTE', 'občas ťa predbehne Chatarik René alebo Bechar – sranda!'],
     ['LIMIT ' + fmtShort(LIMIT), 'stihni to na chatu, inak ťa chatár dnu len tak nepustí!'],
   ];
   lines.forEach(([k, s], i) => { txt(k, W / 2 - 150, 226 + i * 22, 15, '#ffd23f', 'right'); txt(s, W / 2 - 135, 226 + i * 22, 14, '#fff', 'left', null); });
@@ -1220,15 +1219,17 @@ function drawL2End() {
 // „−100 %“ = rovnako ako alkohol (poldeci) v 2. leveli; „flat“ = ranná energia sa nemení.
 const L3Q = [
   { q: 'Prišiel si na izbu. Čo teraz?', opts: [
-    { name: 'Kapurková s Becharom', icon: '🃏', m: -100, anim: 'cards' },
-    { name: 'Umyť zuby', icon: '🪥', m: 0, anim: 'brush' } ] },
+    { name: 'Kapurková s Becharom', icon: '🃏', m: -100, z: -30, anim: 'cards' },
+    { name: 'Umyť zuby', icon: '🪥', m: 0, z: 0, anim: 'brush' } ] },
   { q: 'Ideme už spať?', opts: [
-    { name: 'Dopiť domácu', icon: '🍶', m: -100, anim: 'drink' },
-    { name: 'Ísť spať', icon: '😴', m: 0, anim: 'sleep' } ] },
+    { name: 'Dopiť domácu', icon: '🍶', m: -100, z: -30, anim: 'drink' },
+    { name: 'Ísť spať', icon: '😴', m: 0, z: 0, anim: 'sleep' } ] },
   { q: 'Nanista: „Čo sa to tu deje?“', opts: [
-    { name: 'Kukaj tu, Nanista.', icon: '👉', m: 0, anim: 'reply' },
-    { name: 'Spím, choď preč.', icon: '🙄', m: 0, anim: 'reply' } ] },
+    { name: 'Kukaj tu, Nanista.', icon: '👉', m: 0, z: 0, anim: 'reply' },
+    { name: 'Spím, choď preč.', icon: '🙄', m: 0, z: 0, anim: 'reply' } ] },
 ];
+const L3_ROOM_Z = 30;   // po príchode na izbu sa žalúdok zlepší o +30 %
+// Žalúdok: kapurková aj domáca uberajú −30 % (rovnako ako alkohol v 2. leveli). Na nule → vracanie von oknom, noc pokračuje.
 const L3_CLOCK = ['22:30', '23:40', '01:15', '02:47', '07:00'];
 let l3 = null;
 sfx.rooster = () => [700, 900, 1100, 800].forEach((f, i) => beep(f, i === 3 ? 0.5 : 0.15, 'triangle', 0.08, i === 3 ? -300 : 80, i * 0.16));
@@ -1236,10 +1237,19 @@ sfx.punch = () => beep(90 + Math.random() * 60, 0.12, 'square', 0.12, -40);
 sfx.brush = () => beep(2500 + Math.random() * 800, 0.05, 'sawtooth', 0.015);
 
 function startL3() {
-  l3 = { round: 0, phase: 'enter', pt: 0, m: l2 ? l2.m : 100, picks: [], asleep: false, drunk: false, punchT: 0 };
+  const z0 = l2 ? l2.z : 100;
+  l3 = { round: 0, phase: 'enter', pt: 0, m: l2 ? l2.m : 100, z: clamp(z0 + L3_ROOM_Z, 0, 100), z0, picks: [], asleep: false, drunk: false, punchT: 0, pukes: 0 };
   setScreen('l3'); sfx.knock();
+  addFloat('🛏️ Oddych na izbe: +' + L3_ROOM_Z + ' % 🤢 žalúdok (' + z0 + ' → ' + l3.z + ' %)', '#bfb');
 }
-const l3Card = i => ({ x: W / 2 - 330 + i * 345, y: H - 104, w: 315, h: 90 });
+const l3Card = i => ({ x: W / 2 - 330 + i * 345, y: H - 112, w: 315, h: 100 });
+
+function l3Next() {
+  l3.pt = 0;
+  if (l3.round === 0) { l3.round = 1; l3.phase = 'ask'; }
+  else if (l3.round === 1) { l3.round = 2; l3.phase = 'nanista'; sfx.knock(); }
+  else l3.phase = 'fight';
+}
 
 function l3Input(code, x, y) {
   if (!l3 || !l3.phase.startsWith('ask') || l3.pt < 0.3) return;
@@ -1247,9 +1257,9 @@ function l3Input(code, x, y) {
   if (code === 'tap') for (let k = 0; k < 2; k++) if (inBtn(l3Card(k), x, y)) i = k;
   if (i < 0) return;
   const o = L3Q[l3.round].opts[i];
-  l3.m = clamp(l3.m + o.m, 0, 100); l3.picks.push(o); l3.last = o;
-  if (o.m) addFloat(o.icon + ' ' + o.name + '  −100 % 🌅 ranná energia', '#fb8');
-  else addFloat(o.icon + ' ' + o.name + '  🌅 ranná energia bez zmeny', '#bfb');
+  l3.m = clamp(l3.m + o.m, 0, 100); l3.z = clamp(l3.z + o.z, 0, 100); l3.picks.push(o); l3.last = o;
+  if (o.m) addFloat(o.icon + ' ' + o.name + '  −100 % 🌅  ' + o.z + ' % 🤢', '#fb8');
+  else addFloat(o.icon + ' ' + o.name + '  🌅 aj 🤢 bez zmeny', '#bfb');
   if (o.anim === 'drink') l3.drunk = true;
   if (o.anim === 'sleep') l3.asleep = true;
   l3.phase = 'anim'; l3.pt = 0;
@@ -1267,11 +1277,13 @@ function updateL3(dt) {
     if (a === 'brush' && Math.random() < dt * 12) sfx.brush();
     if (a === 'cards' && Math.random() < dt * 3) beep(300, 0.04, 'square', 0.05);
     if (l3.pt > (a === 'reply' ? 1.8 : 3)) {
-      l3.pt = 0;
-      if (l3.round === 0) { l3.round = 1; l3.phase = 'ask'; }
-      else if (l3.round === 1) { l3.round = 2; l3.phase = 'nanista'; sfx.knock(); }
-      else { l3.phase = 'fight'; }
+      if (l3.z <= 0 && l3.last.z < 0) { l3.phase = 'puke'; l3.pt = 0; l3.pukes++; l3.asleep = false; }
+      else l3Next();
     }
+  }
+  else if (P === 'puke') {
+    if (!l3.bleed && l3.pt > 0.7) { l3.bleed = true; sfx.blee(); }
+    if (l3.pt > 3.6) { l3.bleed = false; addFloat('🪟 Vygrcal sa von oknom. Noc pokračuje…', '#9ccc65'); l3Next(); }
   }
   else if (P === 'nanista' && l3.pt > 1.8) { l3.phase = 'ask'; l3.pt = 0; }
   else if (P === 'fight') {
@@ -1347,7 +1359,7 @@ function drawRoomHiker(x, y, pose, flip) {
   ctx.save(); ctx.translate(x, y); ctx.scale(flip ? -1.6 : 1.6, 1.6); ctx.lineCap = 'round';
   const head = (hx, hy, rot) => {
     ctx.save(); ctx.translate(hx, hy); ctx.rotate(rot || 0);
-    ctx.fillStyle = l3 && l3.m < 30 ? '#cfd9a0' : '#f0c090'; ctx.beginPath(); ctx.arc(0, 0, 9, 0, 7); ctx.fill();
+    ctx.fillStyle = l3 && l3.z < 30 ? '#b5d98a' : '#f0c090'; ctx.beginPath(); ctx.arc(0, 0, 9, 0, 7); ctx.fill();
     ctx.fillStyle = '#2a6ad9'; ctx.beginPath(); ctx.arc(0, -2, 9, Math.PI, 0); ctx.fill(); ctx.fillRect(0, -4, 13, 3);
     ctx.fillStyle = '#000'; if (pose === 'lie' || pose === 'floor') ctx.fillRect(3, 0, 5, 1.5); else ctx.fillRect(4, -1, 2, 2);
     ctx.restore();
@@ -1391,7 +1403,7 @@ function drawRoomHiker(x, y, pose, flip) {
 
 // Nanista – polovičná veľkosť turistu, v pyžame a so šlafmützkou
 function drawNanista(x, y, walking, angry) {
-  ctx.save(); ctx.translate(x, y); ctx.scale(0.8, 0.8); ctx.lineCap = 'round';
+  ctx.save(); ctx.translate(x, y); ctx.scale(1.04, 1.04); ctx.lineCap = 'round'; // o 30 % väčší než predtým
   const sw = walking ? Math.sin(t * 12) : 0;
   ctx.strokeStyle = '#5b7fc4'; ctx.lineWidth = 7;
   for (const s of [1, -1]) { ctx.beginPath(); ctx.moveTo(0, -32); ctx.lineTo(sw * s * 12, 0); ctx.stroke(); }
@@ -1405,6 +1417,19 @@ function drawNanista(x, y, walking, angry) {
   ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(19, -90, 4, 0, 7); ctx.fill();
   ctx.fillStyle = '#000'; ctx.fillRect(3, -78, 2, 2);
   if (angry) { ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, -83); ctx.lineTo(7, -80); ctx.stroke(); }
+  // nápis na pyžame
+  ctx.fillStyle = '#ffd23f'; ctx.beginPath(); ctx.roundRect(-13, -56, 26, 11, 3); ctx.fill();
+  txt('NANISTA', 0, -47.5, 6, '#c00', 'center', null);
+  ctx.restore();
+}
+// výrazná menovka nad Nanistom (vodorovná, aj keď leží)
+function nanistaTag(x, y) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(Math.sin(t * 3) * 0.05);
+  ctx.font = 'bold 22px "Trebuchet MS"'; const w = ctx.measureText('NANISTA').width + 22;
+  ctx.fillStyle = '#ffd23f'; ctx.strokeStyle = '#c00'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(-w / 2, -18, w, 30, 8); ctx.fill(); ctx.stroke();
+  txt('NANISTA', 0, 5, 22, '#c00', 'center', null);
+  ctx.beginPath(); ctx.moveTo(-6, 12); ctx.lineTo(0, 22); ctx.lineTo(6, 12); ctx.fillStyle = '#c00'; ctx.fill();
   ctx.restore();
 }
 
@@ -1429,14 +1454,27 @@ function drawL3Scene() {
     ctx.font = '20px serif'; ctx.textAlign = 'center'; ctx.fillText('🍶', 424, 380);
     bubble(300, 300, 'Kapurková! Dávaj!');
   }
-  if (P === 'morning' || P === 'fight') { /* kreslí sa nižšie */ }
+  if (P === 'puke') {
+    // vracanie von oknom: turista vylezie na posteľ a vystrčí hlavu do okna
+    const k = easeOut(l3.pt / 0.7), px = lerp(hx, 625, k), py = lerp(470, 362, k);
+    drawRoomHiker(px, py, 'stand');
+    if (l3.pt > 0.7 && l3.pt < 3.3) {
+      ctx.save(); ctx.beginPath(); ctx.rect(560, 110, 150, 130); ctx.clip();
+      ctx.strokeStyle = '#8bc34a'; ctx.lineWidth = 9 + Math.sin(t * 20) * 2; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(640, 250); ctx.quadraticCurveTo(700, 150, 720, 260); ctx.stroke();
+      ctx.fillStyle = '#9ccc65'; for (let i = 0; i < 6; i++) { const q = (t * 2 + i / 6) % 1; ctx.beginPath(); ctx.arc(660 + q * 60, 160 + q * q * 120, 4, 0, 7); ctx.fill(); }
+      ctx.restore();
+      bubble(560, 190, 'BLÉÉÉÉ! 🤮');
+    }
+  }
+  else if (P === 'morning' || P === 'fight') { /* kreslí sa nižšie */ }
   else if (pose === 'lie') drawRoomHiker(620, 362, 'lie');
   else drawRoomHiker(hx, P === 'anim' && a === 'drink' || pose === 'sit' ? 400 : 470, pose, flip);
   if (pose === 'lie' && P !== 'nanista' && !(P === 'ask' && R === 2)) { ctx.font = 'bold 20px serif'; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; for (let i = 0; i < 3; i++) { const k = (t * 0.6 + i / 3) % 1; ctx.globalAlpha = 1 - k; ctx.fillText('Z', 680 + k * 40, 330 - k * 60); } ctx.globalAlpha = 1; }
   // Nanista
-  if (P === 'nanista') drawNanista(lerp(90, 275, easeOut(l3.pt / 1.5)), 470, l3.pt < 1.5, false);
-  if (R === 2 && (P === 'ask' || P === 'anim')) drawNanista(275, 470, false, P === 'anim');
-  if ((P === 'nanista' && l3.pt > 1.2) || (R === 2 && P === 'ask')) bubble(275, 380, 'Čo sa to tu deje?');
+  if (P === 'nanista') { const nx = lerp(90, 275, easeOut(l3.pt / 1.5)); drawNanista(nx, 470, l3.pt < 1.5, false); nanistaTag(nx, 350); }
+  if (R === 2 && (P === 'ask' || P === 'anim')) { drawNanista(275, 470, false, P === 'anim'); nanistaTag(275, 350); }
+  if ((P === 'nanista' && l3.pt > 1.2) || (R === 2 && P === 'ask')) bubble(275, 304, 'Čo sa to tu deje?');
   if (R === 2 && P === 'anim') bubble(pose === 'lie' ? 660 : hx, pose === 'lie' ? 320 : 330, '„' + l3.last.name + '“');
   // bitka
   if (P === 'fight') {
@@ -1453,6 +1491,7 @@ function drawL3Scene() {
   if (P === 'morning' || state === 'l3end') {
     drawRoomHiker(250, 520, 'floor');
     ctx.save(); ctx.translate(430, 530); ctx.rotate(-Math.PI / 2); drawNanista(0, 0, false, false); ctx.restore();
+    nanistaTag(480, 478);
     if (!l3.crowed || l3.pt < 2) { ctx.font = 'bold 18px serif'; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; for (let i = 0; i < 3; i++) { const k = (t * 0.6 + i / 3) % 1; ctx.globalAlpha = 1 - k; ctx.fillText('Z', 310 + k * 30, 470 - k * 50); } ctx.globalAlpha = 1; }
   }
   if (dark > 0) { ctx.fillStyle = `rgba(10,10,40,${dark})`; ctx.fillRect(0, 0, W, H); }
@@ -1470,12 +1509,16 @@ function drawL3Hud() {
   hudBox(12, 12, W - 24, 52);
   txt('🛏️ 3. LEVEL – Noc na izbe', 26, 44, 20, '#ffd23f', 'left');
   const ci = l3.phase === 'morning' ? 4 : l3.phase === 'fight' ? 3 : Math.min(3, l3.round + (l3.phase === 'anim' ? 1 : 0));
-  txt('🕙 ' + L3_CLOCK[ci], W / 2 + 40, 44, 20, '#cfe');
-  txt('🌅 Ranná energia', W - 330, 34, 13, '#fff', 'left', null);
-  txt(l3.m + ' %', W - 30, 34, 14, '#fff', 'right', null);
-  ctx.fillStyle = '#222'; ctx.fillRect(W - 330, 42, 300, 12);
-  ctx.fillStyle = '#5ab0e6'; ctx.fillRect(W - 330, 42, 300 * l3.m / 100, 12);
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(W - 330, 42, 300, 12);
+  txt('🕙 ' + L3_CLOCK[ci], 340, 44, 20, '#cfe', 'left');
+  const bars = [['🤢 Žalúdok', l3.z, l3.z > 50 ? '#4caf50' : l3.z > 20 ? '#e5b62b' : '#e5462b'], ['🌅 Ranná energia', l3.m, '#5ab0e6']];
+  bars.forEach(([label, val, col], i) => {
+    const x = 470 + i * 240;
+    txt(label, x, 34, 13, '#fff', 'left', null);
+    txt(val + ' %', x + 220, 34, 14, '#fff', 'right', null);
+    ctx.fillStyle = '#222'; ctx.fillRect(x, 42, 220, 12);
+    ctx.fillStyle = col; ctx.fillRect(x, 42, 220 * val / 100, 12);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(x, 42, 220, 12);
+  });
 }
 
 function drawL3Cards() {
@@ -1490,7 +1533,10 @@ function drawL3Cards() {
     txt(['A', 'S'][i], b.x + 21, b.y + 27, 17, '#fff', 'center', null);
     ctx.font = '32px serif'; ctx.textAlign = 'center'; ctx.fillText(o.icon, b.x + 64, b.y + 52);
     txt(o.name, b.x + 92, b.y + 42, 19, '#3a2210', 'left', null);
-    if (l3.round < 2) txt(o.m ? '−100 % 🌅 ranná energia' : '🌅 ranná energia bez zmeny', b.x + 92, b.y + 68, 14, o.m ? '#a33' : '#2a6a2a', 'left', null);
+    if (l3.round < 2) {
+      txt(o.m ? '−100 % 🌅 ranná energia' : '🌅 ranná energia bez zmeny', b.x + 92, b.y + 66, 14, o.m ? '#a33' : '#2a6a2a', 'left', null);
+      txt(o.z ? o.z + ' % 🤢 žalúdok' + (l3.z + o.z <= 0 ? ' → von oknom!' : '') : '🤢 žalúdok bez zmeny', b.x + 92, b.y + 86, 14, o.z ? '#a33' : '#2a6a2a', 'left', null);
+    }
     else txt('odpoveď Nanistovi', b.x + 92, b.y + 68, 14, '#6a4a2a', 'left', null);
     ctx.restore();
   });
@@ -1510,7 +1556,8 @@ function drawL3End() {
   txt('☀️ RÁNO NA MAGURE ☀️', W / 2, 140, 52, '#ffd23f', 'center', '#3a2210');
   txt('Zobudil si sa na zemi vedľa Nanistu. Koniec 3. levelu.', W / 2, 185, 20, '#fff', 'center', null);
   txt('Tvoja noc: ' + l3.picks.map(o => o.icon + ' ' + o.name).join('  ·  '), W / 2, 240, 17, '#fda', 'center', null);
-  txt('🌅 Ranná energia: ' + l3.m + ' %', W / 2, 300, 34, '#fff');
+  txt('🌅 Ranná energia: ' + l3.m + ' %     🤢 Žalúdok: ' + l3.z + ' %', W / 2, 300, 30, '#fff');
+  if (l3.pukes) txt('🪟 Von oknom si sa vygrcal ' + l3.pukes + '×.', W / 2, 380, 18, '#9ccc65', 'center', null);
   txt(l3.m >= 80 ? 'Svieži ako rybička! 🐟' : l3.m >= 40 ? 'Dá sa to prežiť. ☕' : l3.m > 0 ? 'Hlava ako škopok. 🤕' : 'Hlava ako škopok a v ústach ako v papuči. 🤕', W / 2, 345, 22, '#cfe');
   blink(goKey + ' = nová hra od začiatku');
 }
