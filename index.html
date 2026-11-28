@@ -1210,9 +1210,9 @@ function drawL2End() {
 
 // ================== SPÄTNÝ BYPASS: ZOSTUP Z CHATY S MEDVEĎOM ==================
 // Ovládanie ako pri výstupe (ťukanie = krok, A = voda). Po 500 m sa zobudí medveď.
-// BEAR_V je nakalibrovaná tak, aby priemerný hráč (7 ťuknutí/s, bez vody) bol dobehnutý zhruba na 2,5 km.
+// BEAR_V: pôvodne 66 (priemerný hráč bez vody dobehnutý na ~2,5 km), na žiadosť zrýchlené 2×.
 const BEAR_START = 500;
-let BEAR_V = 66;              // m/s (herné metre) – priemerný hráč bez vody je dobehnutý na ~2,5 km
+let BEAR_V = 132;             // m/s (herné metre) – 2× zrýchlený medveď
 const SPRAY_STUN = 2.5, SPRAY_SLOW = 0.7, TURBO_DIST = 70, RIDE_V = 85;
 let dn = null;
 const isDown = () => state === 'downIntro' || state === 'down' || state === 'downEnd';
