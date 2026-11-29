@@ -21,7 +21,7 @@
   <canvas id="c" width="960" height="600"></canvas>
   <div id="hint">MEDZERNÍK = krok (ťukaj rýchlo!) · A S D F G = ruksak · R = reštart · M = zvuk · alebo klikaj myšou</div>
 </div>
-<script src="hlasy.js"></script>
+<script src="hlasy.js?v=2"></script>
 <script>
 const cv = document.getElementById('c');
 const ctx = cv.getContext('2d');
@@ -145,12 +145,12 @@ function ensureAudio() {
     loadVoices();
   } catch (e) {}
 }
-function voice(id, delay = 0) {
+function voice(id, delay = 0, gain = 1.1) {
   if (muted || !audio || !voices[id]) return false;
   try {
     if (curVoice) { try { curVoice.stop(); } catch (e) {} }
     const src = audio.createBufferSource(), g = audio.createGain();
-    g.gain.value = 1.1; src.buffer = voices[id];
+    g.gain.value = gain; src.buffer = voices[id];
     src.connect(g); g.connect(audio.destination);
     src.start(audio.currentTime + delay); curVoice = src;
     return true;
@@ -261,7 +261,9 @@ function screenInput(code, x, y) {
   }
   if (state === 'l2end' && !l2.fail) { if (go) startL3(); return; }
   if (state === 'l3') { l3Input(code, x, y); return; }
-  if (state === 'l3end') { if (go) startCountdown(); return; }
+  if (state === 'l3end') { if (go) startL4(); return; }
+  if (state === 'l4') { l4Input(code, x, y); return; }
+  if (state === 'l4end') { if (go) startCountdown(); return; }
   if (state === 'drink') {
     if (go && drunk < POLDECI) {
       drunk++; voice('pold' + drunk) || sfx.gulp(); finishedAt = t - 1.3 + 0.15; // krátka pauza medzi poldecami
@@ -367,6 +369,7 @@ function update(dt) {
   updateL2(dt);
   updateDown(dt);
   updateL3(dt);
+  updateL4(dt);
   if (state === 'count') {
     const before = Math.ceil(countdown);
     countdown -= dt;
@@ -1279,9 +1282,11 @@ sfx.rooster = () => [700, 900, 1100, 800].forEach((f, i) => beep(f, i === 3 ? 0.
 sfx.punch = () => beep(90 + Math.random() * 60, 0.12, 'square', 0.12, -40);
 sfx.brush = () => beep(2500 + Math.random() * 800, 0.05, 'sawtooth', 0.015);
 
+let l3Carry = null; // { m, z } pri ďalšej noci zo 4. levelu
 function startL3() {
-  const z0 = l2 ? l2.z : 100;
-  l3 = { round: 0, phase: 'enter', pt: 0, m: l2 ? l2.m : 100, z: clamp(z0 + L3_ROOM_Z, 0, 100), z0, picks: [], asleep: false, drunk: false, punchT: 0, pukes: 0 };
+  const z0 = l3Carry ? l3Carry.z : l2 ? l2.z : 100;
+  l3 = { round: 0, phase: 'enter', pt: 0, m: l3Carry ? l3Carry.m : l2 ? l2.m : 100, z: clamp(z0 + L3_ROOM_Z, 0, 100), z0, picks: [], asleep: false, drunk: false, punchT: 0, pukes: 0 };
+  l3.night = l3Carry ? l3Carry.night : 1; l3Carry = null;
   setScreen('l3'); sfx.knock();
   addFloat('🛏️ Oddych na izbe: +' + L3_ROOM_Z + ' % 🤢 žalúdok (' + z0 + ' → ' + l3.z + ' %)', '#bfb');
 }
@@ -1603,7 +1608,7 @@ function drawL3End() {
   txt('🌅 Ranná energia: ' + l3.m + ' %     🤢 Žalúdok: ' + l3.z + ' %', W / 2, 300, 30, '#fff');
   if (l3.pukes) txt('🪟 Von oknom si sa vygrcal ' + l3.pukes + '×.', W / 2, 380, 18, '#9ccc65', 'center', null);
   txt(l3.m >= 80 ? 'Svieži ako rybička! 🐟' : l3.m >= 40 ? 'Dá sa to prežiť. ☕' : l3.m > 0 ? 'Hlava ako škopok. 🤕' : 'Hlava ako škopok a v ústach ako v papuči. 🤕', W / 2, 345, 22, '#cfe');
-  blink(goKey + ' = nová hra od začiatku');
+  blink(goKey + ' = 4. level: Raňajky v kolibe');
 }
 
 // ================== CESTA DOLE: ZOSTUP Z CHATY S MEDVEĎOM ==================
@@ -1618,7 +1623,7 @@ let downBest = 0; try { downBest = +localStorage.getItem('magura_down_best') || 
 const dslot = i => ({ x: W - 3 * 100 - 6 + i * 100, y: H - 96, w: 92, h: 84 });
 
 function enterDown(from) {
-  const e0 = from === 'vomit' && l2 ? Math.min(100, l2.e) : energy;
+  const e0 = from === 'vomit' && l2 ? Math.min(100, l2.e) : from === 'rano' && l4 ? l4.m : energy;
   dn = { from, startE: Math.max(25, Math.round(e0)) };
   d = TOTAL; v = 0; critter = null; overtaker = null; effects = []; floaters = [];
   setScreen('downIntro');
@@ -1812,6 +1817,7 @@ function drawDownIntro() {
   txt('🏃 CESTA DOLE 🐻', W / 2, 120, 54, '#ffd23f', 'center', '#3a2210');
   txt('Zostup z chaty do Turčianskych Kľačian · 4,3 km · ▼ 742 m', W / 2, 162, 18, '#cfe', 'center', null);
   if (dn.from === 'vomit') txt('Po pijatike a vracaní… držíme palce. 🤢', W / 2, 190, 17, '#9ccc65', 'center', null);
+  if (dn.from === 'rano') txt('Ráno z Magury späť do doliny. Energia = tvoja ranná energia. ☀️', W / 2, 190, 17, '#ffd23f', 'center', null);
   const lines = [
     [TOUCH ? 'ŤUKAJ' : 'MEDZERNÍK', 'krok – rovnako ako pri výstupe, z kopca to ide rýchlejšie'],
     [TOUCH ? 'VODA' : 'A', 'voda ×1,1 na 350 m a +5 energie (2 l = 5 dúškov)'],
@@ -1874,6 +1880,221 @@ function drawEnd() {
   blink(goKey + ' = skúsiť znova');
 }
 
+// ================== 4. LEVEL: RAŇAJKY V KOLIBE ==================
+// Kohút → turista si prisadne k plnému stolu → Stará Baba a šišky → René: „Kam ideš dnes?“
+//   šišky: ranná energia na 100 %, pivko: ranná energia najviac 50 %, „Uderíme?“ → „Áno, dávaj het!“: ranná energia na 100 %.
+const L4_BABA = [
+  { k: 'A', name: 'Áno, chcem', icon: '🍩', v: 'l4_ano', sub: 'šišky: 🌅 ranná energia na 100 %' },
+  { k: 'S', name: 'Nie, nechcem', icon: '🙅', v: 'l4_nie', sub: '🌅 ranná energia bez zmeny' },
+  { k: 'D', name: 'Pivko chcem!', icon: '🍺', v: 'l4_pivko', sub: 'pivo: 🌅 ranná energia na 50 %' } ];
+const L4_RENE = [
+  { k: 'A', name: 'Späť do doliny', icon: '🏃', v: 'l4_dolina', sub: 'cesta dole – pozor na medveďa!' },
+  { k: 'S', name: 'Idem na Suchý', icon: '🏔️', v: 'l4_suchy', sub: 'René sa ešte spýta…' },
+  { k: 'D', name: 'Ostanem ešte jednu noc', icon: '🛏️', v: 'l4_noc', sub: 'René sa ešte spýta…' } ];
+const L4_UDER = [{ k: 'A', name: 'Áno, dávaj het!', icon: '🥃', v: 'l4_het', sub: '🌅 ranná energia na 100 %' }];
+const GUESTS = [ // turisti pri stole (x, tričko, pokrývka hlavy)
+  [250, '#3a7bd5', 'cap'], [330, '#8e44ad', 'none'], [410, '#e67e22', 'beanie'], [570, '#16a085', 'none'], [650, '#c0392b', 'cap'], [730, '#7f8c8d', 'beanie'] ];
+const SEAT_X = 490;
+let l4 = null;
+
+function startL4() {
+  floaters = [];
+  l4 = { phase: 'rooster', pt: 0, m: l3 ? l3.m : 100, z: l3 ? l3.z : 100, picks: [], dest: '', night: l3 && l3.night ? l3.night : 1 };
+  setScreen('l4');
+}
+const l4Card = (i, n) => { const w = n === 1 ? 360 : 290, gap = 14, x0 = (W - (n * w + (n - 1) * gap)) / 2; return { x: x0 + i * (w + gap), y: H - 106, w, h: 94 }; };
+const l4Opts = () => l4.phase === 'ask_baba' ? L4_BABA : l4.phase === 'ask_rene' ? L4_RENE : l4.phase === 'ask_uder' ? L4_UDER : null;
+
+function l4Input(code, x, y) {
+  const opts = l4 && l4Opts();
+  if (!opts || l4.pt < 0.35) return;
+  let i = ['KeyA', 'KeyS', 'KeyD'].indexOf(code);
+  if (code === 'tap') for (let k = 0; k < opts.length; k++) if (inBtn(l4Card(k, opts.length), x, y)) i = k;
+  if (i < 0 || i >= opts.length) return;
+  const o = opts[i]; l4.picks.push(o); l4.last = o;
+  if (l4.phase === 'ask_baba') {
+    if (i === 0) { l4.m = 100; addFloat('🍩 Šišky od Starej Baby!  🌅 ranná energia 100 %', '#bfb'); voice(o.v) || sfx.gulp(); }
+    else if (i === 1) { addFloat('🙅 Nie, nechcem.  🌅 bez zmeny', '#fff'); voice(o.v) || beep(500, 0.12, 'triangle', 0.08, -150); }
+    else { l4.m = Math.min(l4.m, 50); addFloat('🍺 Pivko na raňajky!  🌅 ranná energia ' + l4.m + ' %', '#fb8'); voice(o.v) || sfx.gulp(); }
+    l4.phase = 'baba_res';
+  } else if (l4.phase === 'ask_rene') {
+    l4.dest = ['dolina', 'suchy', 'noc'][i];
+    voice(o.v) || beep(600, 0.1, 'triangle', 0.08);
+    l4.phase = i === 0 ? 'res_down' : 'rene_q2';
+  } else {
+    l4.m = 100; voice(o.v) || sfx.gulp(); addFloat('🥃 Áno, dávaj het!  🌅 ranná energia 100 %', '#ffd23f');
+    l4.phase = 'res_uder';
+  }
+  l4.pt = 0;
+}
+
+function updateL4(dt) {
+  if (!l4 || (state !== 'l4' && state !== 'l4end')) return;
+  l4.pt += dt;
+  if (state !== 'l4') return;
+  const P = l4.phase, k = l4.pt;
+  if (P === 'rooster') { if (!l4.crowed && k > 0.4) { l4.crowed = true; voice('kikiriki', 0, 2.2) || sfx.rooster(); } if (k > 2.6) { l4.phase = 'enter'; l4.pt = 0; } }
+  else if (P === 'enter' && k > 2.6) { l4.phase = 'baba_in'; l4.pt = 0; sfx.knock(); }
+  else if (P === 'baba_in' && k > 1.6) { l4.phase = 'ask_baba'; l4.pt = 0; voice('baba_sisky'); }
+  else if (P === 'baba_res' && k > 2.2) { l4.phase = 'rene_in'; l4.pt = 0; }
+  else if (P === 'rene_in' && k > 1.6) { l4.phase = 'ask_rene'; l4.pt = 0; voice('l4_kam'); }
+  else if (P === 'rene_q2' && k > 2.2) { l4.phase = 'ask_uder'; l4.pt = 0; voice('l4_uderime') || voice('l2_bechar'); }
+  else if (P === 'res_down' && k > 1.6) { enterDown('rano'); }
+  else if (P === 'res_uder' && k > 2.2) {
+    if (l4.dest === 'noc') { l3Carry = { m: l4.m, z: l4.z, night: l4.night + 1 }; startL3(); }
+    else { setScreen('l4end'); sfx.win(); }
+  }
+}
+
+// ---------- kreslenie ----------
+function drawGuest(x, y, shirt, hat, i) {
+  const bob = Math.sin(t * 2 + i) * 1.5;
+  ctx.fillStyle = shirt; ctx.beginPath(); ctx.roundRect(x - 22, y - 62 + bob, 44, 70, 12); ctx.fill();
+  ctx.fillStyle = '#f0c090'; ctx.beginPath(); ctx.arc(x, y - 80 + bob, 17, 0, 7); ctx.fill();
+  ctx.fillStyle = '#000'; ctx.fillRect(x + 6, y - 83 + bob, 3, 3);
+  if (hat === 'cap') { ctx.fillStyle = '#222'; ctx.beginPath(); ctx.arc(x, y - 84 + bob, 17, Math.PI, 0); ctx.fill(); ctx.fillRect(x, y - 88 + bob, 24, 5); }
+  if (hat === 'beanie') { ctx.fillStyle = '#d35400'; ctx.beginPath(); ctx.arc(x, y - 86 + bob, 17, Math.PI, 0); ctx.fill(); ctx.beginPath(); ctx.arc(x, y - 105 + bob, 5, 0, 7); ctx.fill(); }
+  ctx.strokeStyle = '#f0c090'; ctx.lineWidth = 8; ctx.lineCap = 'round';
+  const lift = Math.sin(t * 1.5 + i * 2) > 0.6 ? 18 : 0; // občas si odpije
+  ctx.beginPath(); ctx.moveTo(x + 14, y - 45); ctx.lineTo(x + 30, y - 10 - lift); ctx.stroke();
+  ctx.font = '24px serif'; ctx.textAlign = 'center'; ctx.fillText(i % 2 ? '☕' : '🍺', x + 34, y - 6 - lift);
+}
+
+function drawL4Hiker(x, y, sitting, walking) {
+  if (!sitting) { drawRoomHiker(x, y, walking ? 'walk' : 'stand'); return; }
+  ctx.fillStyle = '#d93a3a'; ctx.beginPath(); ctx.roundRect(x - 24, y - 62, 48, 70, 12); ctx.fill();
+  ctx.fillStyle = l4.m < 30 ? '#cfd9a0' : '#f0c090'; ctx.beginPath(); ctx.arc(x, y - 80, 18, 0, 7); ctx.fill();
+  ctx.fillStyle = '#2a6ad9'; ctx.beginPath(); ctx.arc(x, y - 84, 18, Math.PI, 0); ctx.fill(); ctx.fillRect(x, y - 88, 26, 5);
+  ctx.fillStyle = '#000'; ctx.fillRect(x + 7, y - 82, 3, 3);
+  ctx.strokeStyle = '#f0c090'; ctx.lineWidth = 8; ctx.lineCap = 'round';
+  const eating = l4.phase === 'baba_res' && l4.last && l4.last.k !== 'S' && l4.pt < 1.6;
+  ctx.beginPath(); ctx.moveTo(x + 14, y - 45); ctx.lineTo(x + 26, eating ? y - 72 : y - 10); ctx.stroke();
+  if (eating) { ctx.font = '24px serif'; ctx.textAlign = 'center'; ctx.fillText(l4.last.k === 'A' ? '🍩' : '🍺', x + 30, y - 72); }
+}
+
+function drawStaraBaba(x, y, walking) {
+  const sw = walking ? Math.sin(t * 8) : 0;
+  ctx.save(); ctx.translate(x, y); ctx.scale(1.55, 1.55); ctx.lineCap = 'round';
+  ctx.strokeStyle = '#555'; ctx.lineWidth = 7;
+  for (const s of [1, -1]) { ctx.beginPath(); ctx.moveTo(0, -30); ctx.lineTo(sw * s * 8 + s * 5, 0); ctx.stroke(); }
+  ctx.fillStyle = '#6d4c8a'; ctx.beginPath(); ctx.ellipse(0, -46, 21, 26, 0, 0, 7); ctx.fill();       // korpulentná postava
+  ctx.fillStyle = '#f5f0e6'; ctx.beginPath(); ctx.roundRect(-14, -54, 28, 36, 6); ctx.fill();      // zástera
+  ctx.fillStyle = '#c0392b'; for (let k = -10; k <= 10; k += 10) { ctx.beginPath(); ctx.arc(k, -40, 2.5, 0, 7); ctx.fill(); }
+  ctx.fillStyle = '#e8c7a0'; ctx.beginPath(); ctx.arc(0, -82, 12, 0, 7); ctx.fill();
+  ctx.fillStyle = '#bbb'; ctx.beginPath(); ctx.arc(0, -86, 12, Math.PI * 0.95, Math.PI * 2.05); ctx.fill();   // sivé vlasy
+  ctx.beginPath(); ctx.arc(-2, -98, 6, 0, 7); ctx.fill();                                              // drdol
+  ctx.strokeStyle = '#333'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(4, -82, 3, 0, 7); ctx.arc(-4, -82, 3, 0, 7); ctx.stroke(); // okuliare
+  ctx.strokeStyle = '#e8c7a0'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(12, -60); ctx.lineTo(26, -56); ctx.stroke();
+  ctx.fillStyle = '#ddd'; ctx.beginPath(); ctx.ellipse(32, -58, 13, 4, 0, 0, 7); ctx.fill();          // tanier
+  ctx.font = '11px serif'; ctx.textAlign = 'center'; ctx.fillText('🍩🍩', 32, -60);
+  ctx.restore();
+}
+
+function nameTag(x, y, label, bg, fg) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(Math.sin(t * 3) * 0.04);
+  ctx.font = 'bold 20px "Trebuchet MS"'; const w = ctx.measureText(label).width + 22;
+  ctx.fillStyle = bg; ctx.strokeStyle = fg; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(-w / 2, -17, w, 28, 8); ctx.fill(); ctx.stroke();
+  txt(label, 0, 4, 20, fg, 'center', null);
+  ctx.restore();
+}
+
+function drawL4Scene() {
+  drawKoliba();
+  const P = l4.phase, k = l4.pt;
+  // kohút na parapete
+  const rx = W / 2 + 250, crow = P === 'rooster' && k > 0.4 && k < 2.4;
+  ctx.save(); ctx.translate(rx, 205); if (crow) { ctx.rotate(Math.sin(t * 30) * 0.08); ctx.scale(1.25, 1.25); }
+  ctx.font = '52px serif'; ctx.textAlign = 'center'; ctx.fillText('🐓', 0, 0); ctx.restore();
+  if (crow) { bubble(rx - 30, 140, 'KIKIRÍKÍÍÍ!'); txt('♪', rx + 40 + Math.sin(t * 6) * 6, 120, 26, '#fff'); }
+  // turisti pri stole
+  GUESTS.forEach(([x, c, h], i) => drawGuest(x, 400, c, h, i));
+  // náš turista
+  if (P === 'rooster') {}
+  else if (P === 'enter') {
+    const e = easeOut(k / 2.2), hx = lerp(100, SEAT_X, e);
+    drawL4Hiker(hx, k < 2.2 ? 470 : 400, k >= 2.2, k < 2.2);
+    if (k > 0.6 && k < 2.4) bubble(SEAT_X, 300, 'Ešte jedno miesto sa nájde!');
+  } else drawL4Hiker(SEAT_X, 400, true, false);
+  // Stará Baba
+  if (P === 'baba_in' || P === 'ask_baba' || P === 'baba_res') {
+    const bx = P === 'baba_in' ? lerp(W + 40, 880, easeOut(k / 1.5)) : P === 'baba_res' && k > 1.2 ? lerp(880, W + 80, (k - 1.2) / 1) : 880;
+    drawStaraBaba(bx, 470, P === 'baba_in' || (P === 'baba_res' && k > 1.2));
+    nameTag(Math.min(bx, 870), 290, 'STARÁ BABA', '#f5e6ff', '#6d4c8a');
+    if (P === 'ask_baba') bubble(bx - 110, 250, 'Pečiem šišky, chceš šišky?');
+  }
+  // René
+  if (['rene_in', 'ask_rene', 'rene_q2', 'ask_uder', 'res_uder', 'res_down'].includes(P)) {
+    const rx2 = P === 'rene_in' ? lerp(80, 880, easeOut(k / 1.5)) : 880;
+    drawVisitor('rene', rx2, 470, P === 'rene_in');
+    nameTag(Math.min(rx2, 860), 300, 'CHATARIK RENÉ', '#fff3b0', '#b8860b');
+    if (P === 'ask_rene') bubble(rx2 - 90, 260, 'Kam ideš dnes?');
+    if (P === 'ask_uder' || (P === 'rene_q2' && k > 1.8)) bubble(rx2 - 60, 260, 'Uderíme?');
+  }
+  // odpoveď turistu v bubline
+  if ((P === 'baba_res' && k < 1.4) || P === 'rene_q2' || P === 'res_down' || (P === 'res_uder' && k < 1.6)) {
+    const said = P === 'rene_q2' || P === 'res_down' ? l4.picks[l4.picks.length - 1].name : l4.last.name;
+    bubble(SEAT_X, 290, said);
+  }
+  // stôl (popredie)
+  ctx.fillStyle = '#5e3a17'; ctx.fillRect(210, 420, 16, 90); ctx.fillRect(790, 420, 16, 90);
+  ctx.fillStyle = '#8b5a2b'; ctx.fillRect(190, 398, 640, 26);
+  ctx.fillStyle = '#f5f0e6'; ctx.fillRect(220, 396, 580, 22);
+  ctx.fillStyle = '#c0392b'; for (let x = 224; x < 796; x += 16) { ctx.fillRect(x, 400, 8, 4); ctx.fillRect(x + 4, 412, 8, 4); }
+  if (l4.picks.some(o => o.k === 'A' && o.icon === '🍩')) { ctx.font = '26px serif'; ctx.textAlign = 'center'; ctx.fillText('🍩🍩', SEAT_X + 50, 400); }
+  ctx.fillStyle = 'rgba(255,240,200,0.12)'; ctx.fillRect(0, 0, W, H); // ranné svetlo
+}
+
+function drawL4Hud() {
+  hudBox(12, 12, W - 24, 52);
+  txt('☀️ 4. LEVEL – Raňajky v kolibe', 26, 44, 20, '#ffd23f', 'left');
+  const P = l4.phase, clock = P === 'rooster' ? '07:00' : P === 'enter' ? '07:15' : P.includes('baba') ? '07:30' : '08:05';
+  txt('🕖 ' + clock, 380, 44, 20, '#cfe', 'left');
+  [['🤢 Žalúdok', l4.z, l4.z > 50 ? '#4caf50' : l4.z > 20 ? '#e5b62b' : '#e5462b'], ['🌅 Ranná energia', l4.m, '#5ab0e6']].forEach(([label, val, col], i) => {
+    const x = 500 + i * 225;
+    txt(label, x, 34, 13, '#fff', 'left', null); txt(val + ' %', x + 205, 34, 14, '#fff', 'right', null);
+    ctx.fillStyle = '#222'; ctx.fillRect(x, 42, 205, 12); ctx.fillStyle = col; ctx.fillRect(x, 42, 205 * val / 100, 12);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(x, 42, 205, 12);
+  });
+}
+
+function drawL4Cards() {
+  const opts = l4Opts(); if (!opts) return;
+  const q = l4.phase === 'ask_baba' ? 'Stará Baba: „Pečiem šišky, chceš šišky?“' : l4.phase === 'ask_rene' ? 'Chatarik René: „Kam ideš dnes?“' : 'Chatarik René: „Uderíme?“';
+  txt(q, W / 2, H - 118, 21, '#fff');
+  opts.forEach((o, i) => {
+    const b = l4Card(i, opts.length), pop = easeOut(l4.pt * 3 - i * 0.15);
+    ctx.save(); ctx.globalAlpha = pop; ctx.translate(0, (1 - pop) * 30);
+    ctx.fillStyle = 'rgba(243,230,200,0.97)'; ctx.strokeStyle = '#3a2210'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 12); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#3a2210'; ctx.beginPath(); ctx.roundRect(b.x + 8, b.y + 8, 26, 26, 5); ctx.fill();
+    txt(o.k, b.x + 21, b.y + 27, 17, '#fff', 'center', null);
+    ctx.font = '30px serif'; ctx.textAlign = 'center'; ctx.fillText(o.icon, b.x + 60, b.y + 54);
+    txt(o.name, b.x + 86, b.y + 44, o.name.length > 18 ? 15 : 18, '#3a2210', 'left', null);
+    txt(o.sub, b.x + 86, b.y + 70, 12, '#6a4a2a', 'left', null);
+    ctx.restore();
+  });
+}
+
+function drawL4() {
+  drawL4Scene(); drawL4Hud(); drawL4Cards();
+  floaters.forEach((f, i) => { ctx.globalAlpha = Math.min(1, f.life); txt(f.text, W / 2, 110 + i * 30 - (1.6 - f.life) * 20, 22, f.color); ctx.globalAlpha = 1; });
+  if (l4.phase === 'res_down') { overlay(Math.min(0.8, l4.pt / 1.6)); txt('🏃 Späť do doliny… 🐻', W / 2, H / 2, 44, '#ffd23f'); }
+  if (l4.phase === 'res_uder' && l4.dest === 'noc' && l4.pt > 1.2) { overlay(Math.min(0.85, (l4.pt - 1.2))); txt('🛏️ Ešte jedna noc na Magure…', W / 2, H / 2, 40, '#cfe'); }
+  if (TOUCH) drawTouchControls();
+}
+
+function drawL4End() {
+  drawL4Scene(); drawL4Hud();
+  overlay(0.65);
+  txt('🏔️ IDEŠ NA SUCHÝ! 🏔️', W / 2, 150, 52, '#ffd23f', 'center', '#3a2210');
+  txt('Po raňajkách a „Uderíme?“ s Chatarikom Reném vyrážaš po hrebeni na Suchý.', W / 2, 195, 18, '#fff', 'center', null);
+  txt('Tvoje ráno: ' + l4.picks.map(o => o.icon + ' ' + o.name).join('  ·  '), W / 2, 250, 17, '#fda', 'center', null);
+  txt('🌅 Ranná energia: ' + l4.m + ' %', W / 2, 305, 32, '#fff');
+  txt('Pokračovanie – 5. level na Suchý – pripravujeme.', W / 2, 350, 18, '#cfe', 'center', null);
+  blink(goKey + ' = nová hra od začiatku');
+}
+
 function draw() {
   if (state === 'l2') {
     if (l2.phase === 'vomit') drawVomit(); else drawL2Interior();
@@ -1884,6 +2105,8 @@ function draw() {
   if (state === 'l2end') { drawL2End(); return; }
   if (state === 'l3') { drawL3(); return; }
   if (state === 'l3end') { drawL3End(); return; }
+  if (state === 'l4') { drawL4(); return; }
+  if (state === 'l4end') { drawL4End(); return; }
   if (isDown()) { drawDownScene(); return; }
   drawSky();
   for (const o of back) drawObj(o);
