@@ -215,7 +215,7 @@ const ITEMS_DEF = [
 ];
 
 // ================== STAV ==================
-let state = 'title';
+let state = 'huts';
 let d, v, energy, phase, items, effects, timeMs, countdown, lastTap, camX, camY, floaters, critter, critterTimer, best, t = 0, newBest;
 // Obiehajúci turisti: počas výstupu ťa vždy, bez ohľadu na tempo, raz za 15–25 s predbehne Chatarik René alebo Bechar.
 const SLOW_V = 15; // (nepoužíva sa – obiehanie je teraz vždy zapnuté)
@@ -283,11 +283,12 @@ function setScreen(s) { state = s; finishedAt = t; }
 
 function screenInput(code, x, y) {
   const go = code === 'Space' || code === 'Enter' || code === 'tap';
+  if (state === 'huts') { hutsInput(code, x, y); return; }
   if (state === 'title') { if (go) { goFullscreen(); startCountdown(); } return; }
   if (state === 'c5') { c5Input(code, x, y); return; }
   if (!canRestart()) return;
   if (state === 'l5intro') { if (go) { goFullscreen(); startL5Run(); } return; }
-  if (state === 'c5end') { if (go) startCountdown(); return; }
+  if (state === 'c5end') { if (go) openHuts('done'); return; }
   if (state === 'finish') {
     if (code === 'Space' || code === 'Enter' || keyN(code, 1) || (code === 'tap' && inBtn(BTN_L, x, y))) { unlockedBy = 'cas'; setScreen('level2'); sfx.win(); }
     else if (keyN(code, 2) || (code === 'tap' && inBtn(BTN_R, x, y))) enterDown('cas');
@@ -421,6 +422,7 @@ function update(dt) {
   updateL3(dt);
   updateL4(dt);
   updateC5(dt);
+  if (hutMsgT > 0) hutMsgT -= dt;
   if (state === 'count') {
     const before = Math.ceil(countdown);
     countdown -= dt;
@@ -2206,6 +2208,9 @@ function startL5Run() { floaters = []; state = 'count'; countdown = 3.999; finis
 
 function updateGirl(dt) {
   const g = girl;
+  // rýchlosť turistky: pomalšie kolíše okolo 32 m/s; keď sa jej priblížiš (< 20 m), pridá, aby ti hneď neušla do 5 m
+  g.sp = 32 + 8 * Math.sin(t * 0.45);
+  if (g.d - d < 20) g.sp = Math.min(60, Math.max(g.sp, v * 0.95 + 3));
   g.d += g.sp * dt;
   const minD = d + 5, maxD = d + 90;
   let pinned = false;
@@ -2473,11 +2478,94 @@ function drawC5End() {
     if (p.pukes) txt('🤮×' + p.pukes, W / 2 + 120, y, 18, '#9ccc65', 'right', null);
   });
   txt(me.pukes ? 'Pogrcal si sa ' + me.pukes + '× – to ťa stálo čas.' : 'Ani raz si sa nepogrcal – čistá práca!', W / 2, 408, 18, me.pukes ? '#9ccc65' : '#6f6', 'center', null);
-  txt('Koniec levelu Suchý (Stage 1). Pokračovanie pripravujeme…', W / 2, 438, 17, '#cfe', 'center', null);
-  blink(goKey + ' = nová hra od začiatku');
+  txt('Chata pod Kľačianskou Magurou aj Suchý sú zdolané! 🏔️', W / 2, 438, 17, '#cfe', 'center', null);
+  blink(goKey + ' = pokračovať');
+}
+
+// ================== VÝBER CHATY ==================
+// Na úvod: mapa chát (zatiaľ hrateľná len Magura). Po dokončení Magury sa zoznam znova ukáže s odfajknutou Magurou.
+const HUTS = [
+  { id: 'magura', icon: '🛖', name: 'Magura', sub: 'Kľačianska Magura · Suchý', ready: true },
+  { id: 'chleb', icon: '⛰️', name: 'Chleb', sub: '', ready: false },
+  { id: 'stefanicka', icon: '🏔️', name: 'Štefánička', sub: '', ready: false },
+];
+let hutsDone = {}, hutMode = 'start', hutMsg = '', hutMsgT = 0;
+try { hutsDone = JSON.parse(localStorage.getItem('magura_huts_done') || '{}') || {}; } catch (e) { hutsDone = {}; }
+const hutCard = i => { const w = 270, gap = 24, x0 = (W - (3 * w + 2 * gap)) / 2; return { x: x0 + i * (w + gap), y: 318, w, h: 186 }; };
+
+function openHuts(mode) {
+  hutMode = mode;
+  if (mode === 'done') { hutsDone.magura = true; try { localStorage.setItem('magura_huts_done', JSON.stringify(hutsDone)); } catch (e) {} sfx.win(); }
+  hutMsg = ''; hutMsgT = 0;
+  setScreen('huts');
+}
+function hutsInput(code, x, y) {
+  if (!canRestart()) return;
+  let i = -1;
+  if (code === 'Digit1' || code === 'Numpad1') i = 0;
+  else if (code === 'Digit2' || code === 'Numpad2') i = 1;
+  else if (code === 'Digit3' || code === 'Numpad3') i = 2;
+  else if (code === 'Enter' || code === 'Space') i = hutMode === 'done' ? 1 : 0;
+  else if (code === 'tap') for (let k = 0; k < HUTS.length; k++) if (inBtn(hutCard(k), x, y)) i = k;
+  if (i >= 0) pickHut(i);
+}
+function pickHut(i) {
+  const h = HUTS[i];
+  if (h.ready) {
+    goFullscreen();
+    if (hutMode === 'done') startCountdown(); else setScreen('title');
+    sfx.count();
+  } else {
+    hutMsg = h.name + ' sa pripravuje – čoskoro tam vyrazíme!'; hutMsgT = 2.6;
+    beep(300, 0.18, 'triangle', 0.08, -120); beep(220, 0.2, 'triangle', 0.08, -60, 0.18);
+  }
+}
+
+function drawHuts() {
+  const sky = ctx.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#4f9fe0'); sky.addColorStop(0.5, '#cfeaf7'); sky.addColorStop(1, '#f6e3b4');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#fff6c0'; ctx.beginPath(); ctx.arc(W - 110, 110, 38, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  for (let i = 0; i < 5; i++) { const x = ((i * 240 + t * 5) % (W + 260)) - 130, y = 70 + (i * 43) % 90; ctx.beginPath(); ctx.arc(x, y, 22, 0, 7); ctx.arc(x + 25, y - 10, 28, 0, 7); ctx.arc(x + 55, y, 22, 0, 7); ctx.fill(); }
+  for (const [base, amp, col, k] of [[0.42, 70, '#a9bdd6', 0.006], [0.52, 55, '#7e9bbd', 0.009], [0.64, 38, '#5f8a6a', 0.013]]) {
+    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 8) ctx.lineTo(x, H * base + Math.sin(x * k + base * 9) * amp + Math.sin(x * k * 3.1) * amp * 0.3);
+    ctx.lineTo(W, H); ctx.fill();
+  }
+  const done = hutMode === 'done';
+  txt(done ? '🏆 Zdolal si Maguru! 🏆' : 'MAGURA', W / 2, 78, done ? 52 : 64, '#ffd23f', 'center', '#3a2210');
+  txt(done ? 'Chceš ísť na ďalšiu chatu?' : 'Mapa chát – vyber, kam vyrazíš', W / 2, 122, 26, '#fff');
+  // mapa: prerušovaná trasa medzi chatami
+  const pins = HUTS.map((h, i) => { const c = hutCard(i); return [c.x + c.w / 2, [208, 176, 214][i]]; });
+  ctx.strokeStyle = 'rgba(80,50,20,0.7)'; ctx.lineWidth = 4; ctx.setLineDash([10, 8]); ctx.beginPath(); ctx.moveTo(pins[0][0], pins[0][1]);
+  ctx.quadraticCurveTo((pins[0][0] + pins[1][0]) / 2, 140, pins[1][0], pins[1][1]); ctx.quadraticCurveTo((pins[1][0] + pins[2][0]) / 2, 140, pins[2][0], pins[2][1]); ctx.stroke(); ctx.setLineDash([]);
+  HUTS.forEach((h, i) => {
+    const [px, py] = pins[i], ok = !!hutsDone[h.id], bob = h.ready ? Math.sin(t * 3 + i) * 3 : 0;
+    ctx.fillStyle = ok ? '#2e9d44' : h.ready ? '#d93a3a' : '#8a8a8a'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(px, py + bob, 17, 0, 7); ctx.fill(); ctx.stroke();
+    txt(ok ? '✔' : String(i + 1), px, py + bob + 7, 20, '#fff', 'center', null);
+  });
+  // karty
+  HUTS.forEach((h, i) => {
+    const c = hutCard(i), ok = !!hutsDone[h.id];
+    ctx.fillStyle = h.ready ? 'rgba(243,230,200,0.97)' : 'rgba(210,205,195,0.85)'; ctx.strokeStyle = ok ? '#2e9d44' : h.ready ? '#ffd23f' : '#6a6a6a'; ctx.lineWidth = ok || h.ready ? 5 : 3;
+    ctx.beginPath(); ctx.roundRect(c.x, c.y, c.w, c.h, 16); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#3a2210'; ctx.beginPath(); ctx.roundRect(c.x + 10, c.y + 10, 30, 30, 6); ctx.fill();
+    txt(String(i + 1), c.x + 25, c.y + 33, 18, '#fff', 'center', null);
+    ctx.globalAlpha = h.ready ? 1 : 0.5; ctx.font = '60px serif'; ctx.textAlign = 'center'; ctx.fillText(h.icon, c.x + c.w / 2, c.y + 96); ctx.globalAlpha = 1;
+    txt(h.name, c.x + c.w / 2, c.y + 128, 26, h.ready ? '#3a2210' : '#666', 'center', null);
+    if (h.sub) txt(h.sub, c.x + c.w / 2, c.y + 148, 13, '#6a4a2a', 'center', null);
+    if (ok) txt(done ? '✔ zdolaná · hrať znova' : '✔ zdolaná', c.x + c.w / 2, c.y + 172, 16, '#2e9d44', 'center', null);
+    else if (h.ready) txt('▶ hrať', c.x + c.w / 2, c.y + 172, 18, '#c0392b', 'center', null);
+    else txt('🔒 pripravuje sa', c.x + c.w / 2, c.y + 172, 16, '#777', 'center', null);
+  });
+  if (hutMsgT > 0) { ctx.globalAlpha = Math.min(1, hutMsgT); txt(hutMsg, W / 2, 545, 22, '#ffd23f'); ctx.globalAlpha = 1; }
+  else if (canRestart()) txt(TOUCH ? 'Ťukni na chatu' : 'Vyber chatu: 1 / 2 / 3 alebo klikni (Enter = ' + (done ? 'ďalšia chata' : 'Magura') + ')', W / 2, 545, 16, '#fff', 'center', null);
+  if (TOUCH) drawTouchControls();
 }
 
 function draw() {
+  if (state === 'huts') { drawHuts(); return; }
   if (state === 'c5' || state === 'c5end') { drawC5(); return; }
   if (state === 'l2') {
     if (l2.phase === 'vomit') drawVomit(); else drawL2Interior();
